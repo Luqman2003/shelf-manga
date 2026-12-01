@@ -78,6 +78,14 @@ export async function sources(cfg) {
 /// every row of every search, and nothing else looks broken, so it
 /// takes a while to work out why. `cfg.publicBase` is the Shelf
 /// origin the phone already holds a credential for.
+/// Anything else on Suwayomi the phone needs to see — extension
+/// icons, so far. Same rule as `coverURL`: built on the origin the
+/// phone can reach, never on the one this service dials.
+function assetURL(cfg, path) {
+  const target = `manga/asset?path=${encodeURIComponent(path)}`;
+  return cfg.publicBase ? new URL(target, cfg.publicBase).toString() : `/${target}`;
+}
+
 function coverURL(cfg, mangaId) {
   const path = `manga/cover?manga=${encodeURIComponent(mangaId)}`;
   return cfg.publicBase ? new URL(path, cfg.publicBase).toString() : `/${path}`;
@@ -238,6 +246,21 @@ export async function thumbnail(cfg, mangaId) {
   };
 }
 
+/// One of Suwayomi's own assets, as bytes.
+///
+/// Only paths under `/api/`, and only ones this service built itself:
+/// a proxy that will fetch whatever it is handed is a way into every
+/// other service on the same private network.
+export async function asset(cfg, path) {
+  if (!path.startsWith("/api/")) throw new SuwayomiError("not an asset path");
+  const res = await fetch(new URL(path, cfg.baseUrl), { headers: auth(cfg) });
+  if (!res.ok) throw new SuwayomiError(`no asset at ${path} (${res.status})`);
+  return {
+    type: res.headers.get("content-type") || "application/octet-stream",
+    bytes: Buffer.from(await res.arrayBuffer()),
+  };
+}
+
 /// The chapter as a CBZ, exactly as Suwayomi builds it.
 ///
 /// Worth knowing what is inside, because it is what makes this whole
@@ -293,7 +316,9 @@ export async function extensions(cfg) {
     isInstalled: Boolean(node.isInstalled),
     hasUpdate: Boolean(node.hasUpdate),
     isObsolete: Boolean(node.isObsolete),
-    icon: node.iconUrl ? new URL(node.iconUrl, cfg.baseUrl).toString() : null,
+    // Through this service, for the same reason covers are: the icon
+    // lives at an address only this container can resolve.
+    icon: node.iconUrl ? assetURL(cfg, node.iconUrl) : null,
   }));
 }
 

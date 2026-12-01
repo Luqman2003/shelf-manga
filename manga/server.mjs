@@ -58,7 +58,7 @@ import { join, dirname } from "node:path";
 import {
   probe, sources, searchSource, details, refresh,
   chapters, enqueue, archive, forget, SuwayomiError,
-  extensions, setExtension, refreshExtensions, thumbnail,
+  extensions, setExtension, refreshExtensions, thumbnail, asset,
 } from "./suwayomi.mjs";
 
 const PORT = Number(process.env.MANGA_PORT || 3002);
@@ -522,6 +522,22 @@ const server = createServer(async (req, res) => {
         "content-length": bytes.length,
         // Covers do not change, and a search puts a few hundred of
         // them on screen at once.
+        "cache-control": "public, max-age=86400",
+      });
+      return res.end(bytes);
+    }
+
+    // GET /asset?path=/api/...
+    //
+    // Extension icons. Narrow on purpose — see `asset` in the engine
+    // for why an open proxy here would be a door into the rest of the
+    // private network.
+    if (req.method === "GET" && pathname === "/asset") {
+      const path = url.searchParams.get("path") || "";
+      const { type, bytes } = await asset(SUWAYOMI, path);
+      res.writeHead(200, {
+        "content-type": type,
+        "content-length": bytes.length,
         "cache-control": "public, max-age=86400",
       });
       return res.end(bytes);
