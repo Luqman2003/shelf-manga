@@ -1,0 +1,238 @@
+// The Suwayomi end of shelf-manga.
+//
+// Everything that knows the word "GraphQL" lives in this file. The
+// server above it asks for sources, results, chapters and bytes, and
+// has no idea what is answering.
+//
+// Ported from shelf-server's `drivers/suwayomi.mjs`, which was itself
+// ported out of the iOS app. The traps in the comments were all found
+// by running against a real server and none of them is guessable.
+
+const ENDPOINT = "/api/graphql";
+
+export class SuwayomiError extends Error {}
+
+/// One GraphQL round trip.
+///
+/// GraphQL reports failure in the body with a 200, so the status code
+/// alone never says whether this worked.
+export async function gql(cfg, query, variables = {}, timeout = 120_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+  try {
+    const res = await fetch(new URL(ENDPOINT, cfg.baseUrl), {
+      method: "POST",
+      headers: { "content-type": "application/json", ...auth(cfg) },
+      body: JSON.stringify({ query, variables }),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = (await res.text().catch(() => "")).slice(0, 200);
+      throw new SuwayomiError(`suwayomi answered ${res.status}${text ? `: ${text}` : ""}`);
+    }
+    const payload = await res.json();
+    if (payload?.errors?.length) {
+      throw new SuwayomiError(payload.errors[0].message ?? "the server refused that");
+    }
+    if (!payload?.data) throw new SuwayomiError("the server returned no data");
+    return payload.data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function auth(cfg) {
+  // Most installs run `server.authMode = NONE`, in which case there is
+  // nothing to send and nothing for this service to keep.
+  if (!cfg.username) return {};
+  const raw = `${cfg.username}:${cfg.password ?? ""}`;
+  return { authorization: `Basic ${Buffer.from(raw).toString("base64")}` };
+}
+
+/// Is there a Suwayomi at the other end of this URL?
+export async function probe(cfg) {
+  try {
+    await gql(cfg, `{ __type(name: "FetchSourceMangaInput") { name } }`, {}, 15_000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/// Every extension source the server can reach, as the shim's
+/// "plugins" — the same word shelf-novels uses, so the app's existing
+/// Discover client does not have to learn a second vocabulary.
+export async function sources(cfg) {
+  const data = await gql(cfg, `{ sources { nodes { id displayName lang } } }`, {}, 30_000);
+  return (data.sources?.nodes ?? []).map((s) => ({
+    id: String(s.id),
+    name: s.displayName ?? String(s.id),
+    lang: s.lang ?? null,
+  }));
+}
+
+const SEARCH = `
+  mutation Search($s: LongString!, $q: String!) {
+    fetchSourceManga(input: { source: $s, type: SEARCH, query: $q, page: 1 }) {
+      mangas { id title inLibrary thumbnailUrl }
+    }
+  }`;
+
+/// Search one source. The caller runs these in parallel and keeps
+/// whatever comes back: sources are many, slow and uneven, and one
+/// that fails costs the search nothing but its own results.
+export async function searchSource(cfg, source, query, limit) {
+  const data = await gql(cfg, SEARCH, { s: source.id, q: query }, 90_000);
+  const mangas = data.fetchSourceManga?.mangas ?? [];
+  return mangas.slice(0, limit).map((m) => ({
+    // `source:mangaId` — the line that goes into library.txt, and the
+    // same shape of handle as shelf-novels' `plugin:path`.
+    ref: `${source.id}:${m.id}`,
+    plugin: source.id,
+    source: source.name,
+    lang: source.lang,
+    name: m.title ?? "Untitled",
+    path: String(m.id),
+    cover: m.thumbnailUrl ? new URL(m.thumbnailUrl, cfg.baseUrl).toString() : null,
+    inLibrary: Boolean(m.inLibrary),
+    score: 0,
+  }));
+}
+
+export async function details(cfg, mangaId) {
+  const data = await gql(
+    cfg,
+    `query S($id: Int!) {
+      manga(id: $id) {
+        id title author artist status description genre thumbnailUrl
+        source { displayName lang }
+      }
+    }`,
+    { id: Number(mangaId) }
+  );
+  const manga = data.manga;
+  if (!manga) throw new SuwayomiError("no such series");
+  return {
+    id: manga.id,
+    title: manga.title ?? "Untitled",
+    author: manga.author || null,
+    artist: manga.artist || null,
+    status: manga.status ?? null,
+    summary: manga.description || null,
+    genres: manga.genre ?? [],
+    cover: manga.thumbnailUrl ? new URL(manga.thumbnailUrl, cfg.baseUrl).toString() : null,
+    sourceName: manga.source?.displayName ?? null,
+    sourceLanguage: manga.source?.lang ?? null,
+  };
+}
+
+/// A series found by searching is a stub — title and cover and nothing
+/// else — until somebody asks. Without this a freshly followed series
+/// looks like it has no chapters, when really nobody had ever looked.
+export async function refresh(cfg, mangaId) {
+  await gql(
+    cfg,
+    `mutation R($id: Int!) {
+      fetchMangaAndChapters(input: { id: $id, fetchManga: true, fetchChapters: true }) {
+        manga { id }
+      }
+    }`,
+    { id: Number(mangaId) }
+  );
+}
+
+/// Every chapter, in one request.
+///
+/// All of them deliberately. Suwayomi's own OPDS feed pages at a
+/// hundred, newest first, which is how a 276-chapter series once
+/// reached a shelf with 200 of them starting at chapter 77.
+export async function chapters(cfg, mangaId) {
+  const data = await gql(
+    cfg,
+    `query C($id: Int!) {
+      manga(id: $id) {
+        chapters { nodes {
+          id sourceOrder name chapterNumber scanlator uploadDate isDownloaded
+        } }
+      }
+    }`,
+    { id: Number(mangaId) }
+  );
+  return (data.manga?.chapters?.nodes ?? [])
+    .map((n) => ({
+      id: n.id,
+      // Where it sits in the series. Suwayomi's OPDS feed addresses
+      // chapters by THIS and not by `id`, which is the nastiest trap
+      // here: for the first series you ever add the two coincide, so
+      // confusing them works perfectly on the thing you tested with
+      // and fetches the wrong chapter of everything else. Nothing in
+      // this file addresses a chapter by anything but `id`.
+      position: n.sourceOrder,
+      name: n.name ?? "",
+      number: typeof n.chapterNumber === "number" ? n.chapterNumber : n.sourceOrder,
+      scanlator: n.scanlator || null,
+      uploadedAt: n.uploadDate ?? null,
+      isDownloaded: Boolean(n.isDownloaded),
+    }))
+    // Oldest first, because that is reading order and because the
+    // sync writes in this order: chapter one should land while you are
+    // still looking at the screen, not after four hundred megabytes.
+    .sort((a, b) => a.position - b.position);
+}
+
+/// Ask Suwayomi to fetch these chapters from the source.
+///
+/// Required before the archive endpoint will answer. `/download`
+/// returns 400 for a chapter the server has not already pulled —
+/// checked against a live server, and the reason this service cannot
+/// simply stream straight through.
+export async function enqueue(cfg, chapterIds) {
+  if (!chapterIds.length) return;
+  await gql(
+    cfg,
+    `mutation D($ids: [Int!]!) {
+      enqueueChapterDownloads(input: { ids: $ids }) { clientMutationId }
+    }`,
+    { ids: chapterIds.map(Number) }
+  );
+  // The downloader is idle on a fresh server and an enqueue alone does
+  // not start it, so a first sync would otherwise wait forever.
+  await gql(cfg, `mutation { startDownloader(input: {}) { clientMutationId } }`).catch(() => {});
+}
+
+/// Which of these chapters Suwayomi now holds.
+export async function downloadedSet(cfg, mangaId) {
+  const list = await chapters(cfg, mangaId);
+  return new Set(list.filter((c) => c.isDownloaded).map((c) => c.id));
+}
+
+/// The chapter as a CBZ, exactly as Suwayomi builds it.
+///
+/// Worth knowing what is inside, because it is what makes this whole
+/// design work: the archive carries a `ComicInfo.xml` with Series,
+/// Number, Title, Summary and Writer, which is what lets the catalog
+/// group four hundred files into one series on the shelf.
+export async function archive(cfg, chapterId) {
+  const url = new URL(`/api/v1/chapter/${Number(chapterId)}/download?markAsRead=false`, cfg.baseUrl);
+  const res = await fetch(url, { headers: auth(cfg) });
+  if (!res.ok) {
+    throw new SuwayomiError(`chapter ${chapterId} would not export (${res.status})`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/// Give the space back.
+///
+/// Once the archive is in the catalog, Suwayomi's own copy is a second
+/// copy of the same bytes. Keeping both doubles a library that is
+/// already the largest thing on the disk.
+export async function forget(cfg, chapterIds) {
+  if (!chapterIds.length) return;
+  await gql(
+    cfg,
+    `mutation F($ids: [Int!]!) {
+      deleteDownloadedChapters(input: { ids: $ids }) { clientMutationId }
+    }`,
+    { ids: chapterIds.map(Number) }
+  );
+}

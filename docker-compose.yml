@@ -1,0 +1,79 @@
+# shelf-manga — the manga side, on its own.
+#
+# One service: a shim around Suwayomi that searches the Tachiyomi
+# extensions, pulls what you follow, and writes each chapter as a CBZ
+# into the same folder the catalog serves.
+#
+# It is an add-on to shelf-server exactly the way shelf-novels is.
+# Install shelf-server first, then Suwayomi, then this. Three things
+# tie them together and all three are deliberate.
+#
+#   SHELF_DATA     the folder shelf-server keeps its books in. This
+#                  writes CBZ files into `<that>/books/manga`, and
+#                  opdshelf serves whatever it finds there. Point it
+#                  at `<your shelf-server>/data`.
+#
+#   SUWAYOMI_URL   how THIS reaches Suwayomi — a container name on the
+#                  shared network, not the address your phone uses.
+#                  The phone never talks to Suwayomi at all under this
+#                  design, which is the whole point of it.
+#
+#   the network    shelf-server creates a network called `shelf`, and
+#                  this joins it so Caddy can route /manga here. That
+#                  is what keeps the app seeing ONE origin, which is
+#                  what lets it hold one password for the whole server.
+#
+# Suwayomi has to be on that network too. Its own compose file needs:
+#
+#   networks:
+#     - default
+#     - shelf
+#   networks:
+#     shelf:
+#       external: true
+#       name: shelf
+
+services:
+  manga:
+    build: ./manga
+    image: shelf-manga:latest
+    expose:
+      - "3002"
+    # Also published on loopback, for a front door that is not Caddy.
+    ports:
+      - "127.0.0.1:${MANGA_PORT:-3002}:3002"
+    volumes:
+      - "${SHELF_DATA:?set SHELF_DATA to your shelf-server's data folder}:/data"
+    environment:
+      # The same credentials as shelf-server. The app holds one secret
+      # for the origin, so these must match or the Discover tab gets a
+      # 401 from a server the catalog just let it into.
+      ADMIN_USERNAME: "${ADMIN_USERNAME:-shelf}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?set ADMIN_PASSWORD, matching shelf-server}"
+      TZ: "${TZ:-UTC}"
+
+      SUWAYOMI_URL: "${SUWAYOMI_URL:-http://suwayomi:4567}"
+      # Only if your Suwayomi runs with authMode BASIC_AUTH. The
+      # default, NONE, needs neither of these and stores nothing.
+      SUWAYOMI_USERNAME: "${SUWAYOMI_USERNAME:-}"
+      SUWAYOMI_PASSWORD: "${SUWAYOMI_PASSWORD:-}"
+
+      # Hours between automatic pulls of new chapters. 0 turns it off.
+      SYNC_INTERVAL_HOURS: "${SYNC_INTERVAL_HOURS:-24}"
+      # Extension searches running at once.
+      MANGA_CONCURRENCY: "${MANGA_CONCURRENCY:-8}"
+      # Chapters fetched at once. Each is tens of megabytes off
+      # somebody else's server, so this stays small.
+      MANGA_BATCH: "${MANGA_BATCH:-3}"
+      MANGA_BATCH_TIMEOUT_SECONDS: "${MANGA_BATCH_TIMEOUT_SECONDS:-300}"
+      # Delete Suwayomi's copy once the CBZ is in the catalog. Leaving
+      # it on keeps one copy of your library instead of two.
+      MANGA_RECLAIM: "${MANGA_RECLAIM:-true}"
+    networks:
+      - shelf
+    restart: unless-stopped
+
+networks:
+  shelf:
+    external: true
+    name: "${SHELF_NETWORK:-shelf}"
