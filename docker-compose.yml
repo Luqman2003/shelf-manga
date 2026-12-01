@@ -37,6 +37,11 @@ services:
   manga:
     build: ./manga
     image: shelf-manga:latest
+    # Runs as you, not as root. The files this writes land in the
+    # catalog's own folder beside the ones shelf-novels writes, and a
+    # library you cannot move or delete without sudo is not yours.
+    # Override if your data folder belongs to a different uid.
+    user: "${SHELF_UID:-1000}:${SHELF_GID:-1000}"
     expose:
       - "3002"
     # Also published on loopback, for a front door that is not Caddy.
@@ -51,6 +56,9 @@ services:
       ADMIN_USERNAME: "${ADMIN_USERNAME:-shelf}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:?set ADMIN_PASSWORD, matching shelf-server}"
       TZ: "${TZ:-UTC}"
+      # The origin the phone uses, same value as shelf-server's.
+      # Covers are built on it; without it they come back relative.
+      BASE_URL: "${BASE_URL:-}"
 
       SUWAYOMI_URL: "${SUWAYOMI_URL:-http://suwayomi:4567}"
       # Only if your Suwayomi runs with authMode BASIC_AUTH. The

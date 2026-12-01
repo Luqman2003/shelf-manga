@@ -71,6 +71,18 @@ export async function sources(cfg) {
   }));
 }
 
+/// Where the PHONE should fetch a cover from.
+///
+/// Never Suwayomi's own address. This service dials it at a container
+/// name on a private network; a cover pointed there is a grey box on
+/// every row of every search, and nothing else looks broken, so it
+/// takes a while to work out why. `cfg.publicBase` is the Shelf
+/// origin the phone already holds a credential for.
+function coverURL(cfg, mangaId) {
+  const path = `manga/cover?manga=${encodeURIComponent(mangaId)}`;
+  return cfg.publicBase ? new URL(path, cfg.publicBase).toString() : `/${path}`;
+}
+
 const SEARCH = `
   mutation Search($s: LongString!, $q: String!) {
     fetchSourceManga(input: { source: $s, type: SEARCH, query: $q, page: 1 }) {
@@ -93,7 +105,12 @@ export async function searchSource(cfg, source, query, limit) {
     lang: source.lang,
     name: m.title ?? "Untitled",
     path: String(m.id),
-    cover: m.thumbnailUrl ? new URL(m.thumbnailUrl, cfg.baseUrl).toString() : null,
+    // Deliberately NOT an absolute Suwayomi URL. This service dials
+    // Suwayomi at a container name the phone cannot resolve, so a
+    // cover addressed there is a grey box on every row. The shim
+    // serves it instead, from the one origin the phone already has a
+    // credential for. See `/cover` in server.mjs.
+    cover: m.thumbnailUrl ? coverURL(cfg, m.id) : null,
     inLibrary: Boolean(m.inLibrary),
     score: 0,
   }));
@@ -206,6 +223,21 @@ export async function downloadedSet(cfg, mangaId) {
   return new Set(list.filter((c) => c.isDownloaded).map((c) => c.id));
 }
 
+/// One manga's thumbnail, as bytes.
+///
+/// Proxied rather than redirected: a redirect would send the phone to
+/// an address only this container can resolve, which is the same bug
+/// in a different hat.
+export async function thumbnail(cfg, mangaId) {
+  const url = new URL(`/api/v1/manga/${Number(mangaId)}/thumbnail`, cfg.baseUrl);
+  const res = await fetch(url, { headers: auth(cfg) });
+  if (!res.ok) throw new SuwayomiError(`no thumbnail for ${mangaId} (${res.status})`);
+  return {
+    type: res.headers.get("content-type") || "image/jpeg",
+    bytes: Buffer.from(await res.arrayBuffer()),
+  };
+}
+
 /// The chapter as a CBZ, exactly as Suwayomi builds it.
 ///
 /// Worth knowing what is inside, because it is what makes this whole
@@ -235,4 +267,57 @@ export async function forget(cfg, chapterIds) {
     }`,
     { ids: chapterIds.map(Number) }
   );
+}
+
+// ------------------------------------------------------- extensions
+//
+// Suwayomi only searches the extensions it has installed, and a fresh
+// one has none. So a server that nobody has ever set up answers every
+// search with nothing, correctly and uselessly — which makes this the
+// first thing a new install needs, not an advanced feature.
+
+export async function extensions(cfg) {
+  const data = await gql(
+    cfg,
+    `{ extensions { nodes {
+        pkgName name lang versionName isInstalled hasUpdate isObsolete iconUrl
+    } } }`,
+    {},
+    60_000
+  );
+  return (data.extensions?.nodes ?? []).map((node) => ({
+    pkgName: node.pkgName,
+    name: node.name,
+    language: node.lang ?? "",
+    version: node.versionName ?? "",
+    isInstalled: Boolean(node.isInstalled),
+    hasUpdate: Boolean(node.hasUpdate),
+    isObsolete: Boolean(node.isObsolete),
+    icon: node.iconUrl ? new URL(node.iconUrl, cfg.baseUrl).toString() : null,
+  }));
+}
+
+/// Install, remove or update one extension.
+///
+/// This asks another machine to install software. Worth noticing every
+/// time it is read, which is why the action is spelled out rather than
+/// hidden behind a boolean.
+export async function setExtension(cfg, pkgName, action) {
+  const patch = { install: "install: true", uninstall: "uninstall: true", update: "update: true" }[action];
+  if (!patch) throw new SuwayomiError(`unknown extension action: ${action}`);
+  await gql(
+    cfg,
+    `mutation E($id: String!) {
+      updateExtension(input: { id: $id, patch: { ${patch} } }) {
+        extension { pkgName isInstalled hasUpdate }
+      }
+    }`,
+    { id: pkgName },
+    180_000
+  );
+}
+
+/// Re-read the repositories, so newly published extensions appear.
+export async function refreshExtensions(cfg) {
+  await gql(cfg, `mutation { fetchExtensions(input: {}) { clientMutationId } }`, {}, 180_000);
 }

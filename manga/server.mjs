@@ -16,6 +16,15 @@
 //   GET  /jobs/:jobId
 //   GET  /library
 //   GET  /sync
+//   GET  /extensions
+//   POST /extensions                    re-read the repositories
+//   POST /extensions/:pkgName  {action} install | uninstall | update
+//
+// The extension routes have no twin in the novel shim, and that is not
+// an inconsistency. LNReader's sources ship with the CLI; Suwayomi's
+// have to be installed, and a fresh one has none — so until somebody
+// installs an extension, every search here answers nothing, correctly
+// and uselessly. That makes this the first thing a new install needs.
 //
 // Deliberately the same routes, the same job model and the same
 // result fields as the novel shim. The app already speaks this, so
@@ -49,6 +58,7 @@ import { join, dirname } from "node:path";
 import {
   probe, sources, searchSource, details, refresh,
   chapters, enqueue, archive, forget, SuwayomiError,
+  extensions, setExtension, refreshExtensions, thumbnail,
 } from "./suwayomi.mjs";
 
 const PORT = Number(process.env.MANGA_PORT || 3002);
@@ -68,6 +78,11 @@ const SUWAYOMI = {
   baseUrl: process.env.SUWAYOMI_URL || "http://suwayomi:4567",
   username: process.env.SUWAYOMI_USERNAME || "",
   password: process.env.SUWAYOMI_PASSWORD || "",
+  // The origin the PHONE uses — the same value OPDShelf is given as
+  // BASE_URL. Covers are built on this, never on `baseUrl`, which is
+  // a name only this container can resolve. Left unset, covers come
+  // back relative and whatever is holding the list has to cope.
+  publicBase: process.env.BASE_URL || "",
 };
 
 const USERNAME = process.env.ADMIN_USERNAME || "";
@@ -491,6 +506,27 @@ const server = createServer(async (req, res) => {
       });
     }
 
+    // GET /cover?source=<id>&manga=<id>
+    //
+    // Covers come through here rather than straight off Suwayomi,
+    // because the phone cannot reach Suwayomi: this service dials it
+    // on a private network, and a row whose cover points there is a
+    // grey box. One origin, one credential, one place the bytes come
+    // from — the same reason Caddy fronts everything else.
+    if (req.method === "GET" && pathname === "/cover") {
+      const mangaId = Number(url.searchParams.get("manga"));
+      if (!Number.isFinite(mangaId)) throw new SuwayomiError("manga is required");
+      const { type, bytes } = await thumbnail(SUWAYOMI, mangaId);
+      res.writeHead(200, {
+        "content-type": type,
+        "content-length": bytes.length,
+        // Covers do not change, and a search puts a few hundred of
+        // them on screen at once.
+        "cache-control": "public, max-age=86400",
+      });
+      return res.end(bytes);
+    }
+
     if (req.method === "GET" && pathname === "/library") {
       return send(res, 200, { entries: await readLines(LIBRARY_FILE) });
     }
@@ -528,6 +564,32 @@ const server = createServer(async (req, res) => {
       }
       const job = newJob("follow", { ref: parsed.ref, files: [], partial: false, warning: null });
       finish(job, runFollow(job, parsed));
+      return send(res, 202, publicJob(job));
+    }
+
+    if (pathname === "/extensions") {
+      if (req.method === "GET") {
+        return send(res, 200, { extensions: await extensions(SUWAYOMI) });
+      }
+      if (req.method === "POST") {
+        // Re-reading the repositories takes a while on a cold server,
+        // so it is a job like everything else slow here.
+        const job = newJob("extensions");
+        finish(job, refreshExtensions(SUWAYOMI).then(() => note(job, "repositories re-read")));
+        return send(res, 202, publicJob(job));
+      }
+    }
+
+    const extMatch = pathname.match(/^\/extensions\/(.+)$/);
+    if (req.method === "POST" && extMatch) {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      const action = String(body.action || "");
+      const pkgName = decodeURIComponent(extMatch[1]);
+      // Installing an extension is Suwayomi downloading and loading
+      // somebody's code. It takes real time and it is worth watching,
+      // so it is a job rather than a request that quietly hangs.
+      const job = newJob("extensions", { ref: pkgName });
+      finish(job, setExtension(SUWAYOMI, pkgName, action).then(() => note(job, `${action} ${pkgName}`)));
       return send(res, 202, publicJob(job));
     }
 
