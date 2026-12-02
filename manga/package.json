@@ -4,6 +4,13 @@
   "private": true,
   "type": "module",
   "description": "Search the Tachiyomi extensions through Suwayomi and fill the Shelf catalog with CBZ",
-  "bin": { "shelf-manga": "server.mjs" },
-  "engines": { "node": ">=22" }
+  "bin": {
+    "shelf-manga": "server.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "fflate": "^0.8.2"
+  }
 }

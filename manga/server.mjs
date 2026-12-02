@@ -52,8 +52,9 @@
 
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
+import { unzipSync, zipSync } from "fflate";
 import { mkdir, readFile, writeFile, rename, access } from "node:fs/promises";
-import { join, dirname } from "node:path";
+import { join, dirname, basename } from "node:path";
 
 import {
   probe, sources, searchSource, details, refresh,
@@ -104,6 +105,24 @@ const BATCH_TIMEOUT_MS = Number(process.env.MANGA_BATCH_TIMEOUT_SECONDS || 300) 
 
 // Delete Suwayomi's copy once the archive is safely in the catalog.
 const RECLAIM = process.env.MANGA_RECLAIM !== "false";
+
+// Put the series cover at the front of every chapter archive.
+//
+// A catalog takes a comic's cover from the first image in the file,
+// and the first image of a scanlated chapter is very often a credits
+// page or a "join our Discord" banner. So a shelf of four hundred
+// chapters ends up four hundred tiles of somebody's forum ad, which
+// is not what anybody means by a cover.
+//
+// The cost, stated plainly because it is real: the cover becomes page
+// one, so a 20-page chapter reads as 21. Set MANGA_SERIES_COVER=false
+// if you would rather have the page count untouched and the tiles
+// ugly.
+const SERIES_COVER = process.env.MANGA_SERIES_COVER !== "false";
+
+/// The name it goes in under. Leading zeroes so it sorts before any
+/// page a source might name `001`, which is what makes it the cover.
+const COVER_ENTRY = "000_cover";
 
 const SYNC_INTERVAL_HOURS = Number(process.env.SYNC_INTERVAL_HOURS || 24);
 const JOB_TTL_MS = 60 * 60 * 1000;
@@ -167,6 +186,56 @@ function padNumber(n) {
   const rest = Math.abs(value) - whole;
   const padded = String(whole).padStart(4, "0");
   return rest ? padded + String(Number(rest.toFixed(3))).slice(1) : padded;
+}
+
+// ------------------------------------------------------- the cover
+//
+// A catalog derives a comic's cover from the first image in the
+// archive, so this puts the series' own cover there.
+//
+// Everything is written back STORED rather than deflated. Pages are
+// already JPEG or WebP, so compressing them again buys nothing and
+// costs the CPU of every chapter of every series.
+
+/// What the archive calls the cover, given the bytes' own type.
+function coverEntryName(type) {
+  const ext = /webp/.test(type) ? "webp" : /png/.test(type) ? "png" : "jpg";
+  return `${COVER_ENTRY}.${ext}`;
+}
+
+/// Does this archive already carry a series cover?
+function hasSeriesCover(files) {
+  return Object.keys(files).some((name) => name.startsWith(COVER_ENTRY));
+}
+
+/// Write `bytes` back as a CBZ whose first entry is the cover.
+///
+/// Object key order is insertion order, and `fflate` writes entries in
+/// that order, so putting the cover in first is what makes it first.
+/// The name also sorts before any page a source might call `001`,
+/// which is what a reader that sorts rather than trusts order needs.
+function withSeriesCover(bytes, cover) {
+  const files = unzipSync(bytes);
+  if (hasSeriesCover(files)) return null;
+
+  const out = { [coverEntryName(cover.type)]: [cover.bytes, { level: 0 }] };
+  for (const [name, data] of Object.entries(files)) {
+    out[name] = [data, { level: 0 }];
+  }
+  return Buffer.from(zipSync(out));
+}
+
+/// The series cover, fetched once per sync and reused for every
+/// chapter of it. Null when it cannot be had, which is not an error:
+/// the chapter is still a chapter.
+async function seriesCover(mangaId, job) {
+  if (!SERIES_COVER) return null;
+  try {
+    return await thumbnail(SUWAYOMI, mangaId);
+  } catch (e) {
+    note(job, `no series cover: ${e.message}`);
+    return null;
+  }
 }
 
 // ----------------------------------------------------------- library
@@ -347,10 +416,36 @@ async function syncSeries(ref, job) {
   const all = await chapters(SUWAYOMI, parsed.mangaId);
   note(job, `${info.title}: ${all.length} chapter(s) at the source`);
 
+  const cover = await seriesCover(parsed.mangaId, job);
+
   const pathFor = (c) => join(folder, `${title} #${padNumber(c.number)}.cbz`);
   const missing = [];
+  const present = [];
   for (const c of all) {
-    if (!(await exists(pathFor(c)))) missing.push(c);
+    const target = pathFor(c);
+    if (await exists(target)) present.push(target);
+    else missing.push(c);
+  }
+
+  // Chapters already on disk from before the cover was added, or from
+  // a run where it could not be fetched. Local work only — no network
+  // and no re-download — and skipped entirely for a file that already
+  // has one.
+  if (cover && present.length) {
+    let fixed = 0;
+    for (const target of present) {
+      try {
+        const rebuilt = withSeriesCover(await readFile(target), cover);
+        if (!rebuilt) continue;
+        const temp = `${target}.part`;
+        await writeFile(temp, rebuilt);
+        await rename(temp, target);
+        fixed += 1;
+      } catch (e) {
+        note(job, `could not add a cover to ${basename(target)}: ${e.message}`);
+      }
+    }
+    if (fixed) note(job, `${info.title}: added the series cover to ${fixed} existing file(s)`);
   }
   if (!missing.length) {
     note(job, `${info.title}: already complete`);
@@ -390,7 +485,15 @@ async function syncSeries(ref, job) {
         continue;
       }
       try {
-        const bytes = await archive(SUWAYOMI, c.id);
+        let bytes = await archive(SUWAYOMI, c.id);
+        if (cover) {
+          try {
+            bytes = withSeriesCover(bytes, cover) ?? bytes;
+          } catch (e) {
+            // A chapter with a readable cover beats no chapter.
+            note(job, `chapter ${c.number}: kept as it came (${e.message})`);
+          }
+        }
         const target = pathFor(c);
         // Written beside and renamed: a half-written CBZ that the
         // catalog picks up mid-copy is a broken book on somebody's

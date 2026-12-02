@@ -77,6 +77,10 @@ services:
       # Delete Suwayomi's copy once the CBZ is in the catalog. Leaving
       # it on keeps one copy of your library instead of two.
       MANGA_RECLAIM: "${MANGA_RECLAIM:-true}"
+      # Put the series cover first in each archive, so the catalog has
+      # something to show. It becomes page one; false leaves the page
+      # count alone and the tiles as the scanlator left them.
+      MANGA_SERIES_COVER: "${MANGA_SERIES_COVER:-true}"
     networks:
       - shelf
     restart: unless-stopped

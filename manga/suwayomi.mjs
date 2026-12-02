@@ -231,7 +231,7 @@ export async function downloadedSet(cfg, mangaId) {
   return new Set(list.filter((c) => c.isDownloaded).map((c) => c.id));
 }
 
-/// One manga's thumbnail, as bytes.
+/// One manga's thumbnail, as bytes, with the type it came as.
 ///
 /// Proxied rather than redirected: a redirect would send the phone to
 /// an address only this container can resolve, which is the same bug

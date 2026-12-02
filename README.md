@@ -76,7 +76,18 @@ handle /manga* {
 | `MANGA_BATCH` | `3` | Chapters fetched at once. |
 | `MANGA_BATCH_TIMEOUT_SECONDS` | `300` | How long one batch may take before it is left for the next sync. |
 | `MANGA_RECLAIM` | `true` | Delete Suwayomi's copy after the CBZ is safely written. |
+| `MANGA_SERIES_COVER` | `true` | Put the series cover first in each archive, so the catalog shows it. Costs one page per chapter — see below. |
 | `MANGA_SUBDIR` | `manga` | Where under `books/` the chapters land. |
+
+## Covers
+
+A catalog takes a comic's cover from the **first image in the archive**, and the first image of a scanlated chapter is very often a credits page or a "join our Discord" banner. A shelf of four hundred chapters then shows four hundred tiles of somebody's forum ad.
+
+So the series' own cover is written in as the first entry, named `000_cover.*` — ahead of any page a source might call `001`.
+
+The cost, because it is real: **the cover becomes page one**, so a 20-page chapter reads as 21. `MANGA_SERIES_COVER=false` turns it off and leaves the page count untouched.
+
+Existing files are fixed in place on the next sync — local work, no re-download — and a file that already has a cover is skipped.
 
 ## What this does not do
 

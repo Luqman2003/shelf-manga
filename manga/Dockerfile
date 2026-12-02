@@ -1,7 +1,8 @@
 # The manga shim.
 #
-# No dependencies, so no install step: everything it needs is Node and
-# a CA bundle. The work it does is HTTP to Suwayomi and bytes to disk.
+# One dependency: fflate, to put the series cover at the front of a
+# chapter archive. Everything else is Node and a CA bundle — the work
+# this does is HTTP to Suwayomi and bytes to disk.
 
 FROM node:22-alpine
 
@@ -10,6 +11,8 @@ RUN apk add --no-cache ca-certificates tzdata
 WORKDIR /app
 
 COPY package.json ./
+RUN npm install --omit=dev --no-fund --no-audit
+
 COPY server.mjs suwayomi.mjs ./
 
 # Everything this owns lives under /data, which is shared with
