@@ -44,6 +44,12 @@ It is also the only thing a catalog passes on about where a file came from. OPDS
 
 A series pulled before this layout existed is **moved** on the next sync, not re-fetched.
 
+### Two entries, one title
+
+`<source>/<series>` stops two *extensions* colliding, not two entries from the same extension — which an aggregator has, one per scanlation group, under the same title to the character. Their chapter files are named identically, so the second series pulled would overwrite the first chapter by chapter and leave one folder holding two translations spliced together. Silently, and the bytes would be gone.
+
+So a folder is **claimed** by the ref that fetched it, in a `.shelf-ref` dotfile inside it. Later syncs of that ref find their own folder; another ref finding the name taken gets `<series> [<mangaId>]`. The common case keeps the clean name and only the collision pays. If both names belong to other refs the sync refuses that series rather than write over somebody's chapters.
+
 ## What a sync actually does
 
 Suwayomi will only hand over a chapter it has already fetched — `/api/v1/chapter/<id>/download` answers **400** for anything else. So each chapter is four steps, not one:

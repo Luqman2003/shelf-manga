@@ -396,6 +396,68 @@ async function runSearch(job, { q, list, limit }) {
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, list.length) }, worker));
 }
 
+// ------------------------------------------------------ the folder
+//
+// A series' folder is named after the series, and a name is not an
+// identity. `<source>/<series>` stops two extensions' copies of one
+// title colliding, but not two entries from the SAME extension —
+// which an aggregator has, one per scanlation group, under the same
+// title to the character. Those files are named identically, so
+// without this the second series pulled overwrites the first chapter
+// by chapter and the folder ends up holding two translations spliced
+// together. Silent, and the bytes are gone.
+//
+// So a folder is CLAIMED, by the ref that fetched it, and the claim
+// is a file inside it. Later syncs of that ref find their own folder.
+// Another ref finding the name taken takes `<series> [<mangaId>]`
+// instead, which is ugly and is meant to be: the common case keeps
+// the clean name, and only the collision pays.
+
+/// The file that says whose folder this is. A dotfile, so OPDShelf's
+/// scan passes over it the way it passes over a `.part` write.
+const CLAIM = ".shelf-ref";
+
+async function claimedBy(folder) {
+  try {
+    return (await readFile(join(folder, CLAIM), "utf8")).trim();
+  } catch {
+    return null;
+  }
+}
+
+/// Where this ref's chapters belong, claiming the folder if it is
+/// free. Returns the path; the caller creates it.
+async function claimFolder(home, title, parsed, job, label) {
+  const ref = parsed.ref;
+  const candidates = [title, `${title} [${parsed.mangaId}]`];
+
+  for (const name of candidates) {
+    const folder = join(home, name);
+    if (!(await exists(folder))) {
+      await mkdir(folder, { recursive: true });
+      await writeFile(join(folder, CLAIM), `${ref}\n`);
+      return folder;
+    }
+
+    const owner = await claimedBy(folder);
+    // Unclaimed: a folder from before claims existed. There is only
+    // one series in it, so this ref is the owner — say so and move on.
+    if (owner === null) {
+      await writeFile(join(folder, CLAIM), `${ref}\n`);
+      return folder;
+    }
+    if (owner === ref) return folder;
+
+    note(job, `${label}: ${name} belongs to ${owner}, using a separate folder`);
+  }
+
+  // Both names taken by other refs. Refusing is the only safe answer:
+  // writing anywhere else would mean overwriting somebody's chapters.
+  throw new SuwayomiError(
+    `${label}: no free folder under ${basename(home)} — ${candidates.join(" and ")} both belong to other series`
+  );
+}
+
 // -------------------------------------------------------------- sync
 
 /// Pull one series into the catalog.
@@ -426,8 +488,7 @@ async function syncSeries(ref, job) {
   // the source back out of the folder and keeps two copies of a title
   // apart on the shelf.
   const source = safeName(info.sourceName || "Unknown source");
-  const folder = join(SHELF_DIR, source, title);
-  await mkdir(folder, { recursive: true });
+  const home = join(SHELF_DIR, source);
 
   // Series pulled before the layout had the source folder. Moved
   // rather than re-fetched: the bytes are already right and only the
@@ -435,10 +496,11 @@ async function syncSeries(ref, job) {
   // folder is gone.
   const flat = join(SHELF_DIR, title);
   if (await exists(flat)) {
+    await mkdir(join(home, title), { recursive: true });
     try {
       const names = await readdir(flat);
       for (const name of names) {
-        await rename(join(flat, name), join(folder, name));
+        await rename(join(flat, name), join(home, title, name));
       }
       await rmdir(flat);
       note(job, `${info.title}: moved ${names.length} file(s) under ${source}/`);
@@ -446,6 +508,9 @@ async function syncSeries(ref, job) {
       note(job, `could not move ${title} under ${source}/: ${e.message}`);
     }
   }
+
+  const folder = await claimFolder(home, title, parsed, job, info.title);
+  await mkdir(folder, { recursive: true });
 
   const all = await chapters(SUWAYOMI, parsed.mangaId);
   note(job, `${info.title}: ${all.length} chapter(s) at the source`);
