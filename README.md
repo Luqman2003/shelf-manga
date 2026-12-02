@@ -101,9 +101,11 @@ A catalog takes a comic's cover from the **first image in the archive**, and the
 
 So the series' own cover is written in as the first entry, named `000_cover.*` — ahead of any page a source might call `001`.
 
-The cost, because it is real: **the cover becomes page one**, so a 20-page chapter reads as 21. `MANGA_SERIES_COVER=false` turns it off and leaves the page count untouched.
+**Into one chapter only**: the lowest-numbered one, which is the file a shelf takes its tile from. A cover in every chapter means every chapter opens on the same picture before its own first page and reads one page longer than it is, and nothing needs it there — a reader shows the artwork once, on the series.
 
-Existing files are fixed in place on the next sync — local work, no re-download — and a file that already has a cover is skipped.
+Which chapter that is gets recomputed every sync, not remembered, so a source that later publishes something earlier than chapter one hands the cover over to it. Existing files are brought into line in place — local work, no re-download — the first chapter gaining the cover and every other losing it.
+
+`MANGA_SERIES_COVER=false` turns it off entirely, and the shelf then shows whatever each chapter's own first page is, which for a scanlation is often a credits banner.
 
 ## What this does not do
 

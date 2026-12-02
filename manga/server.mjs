@@ -227,9 +227,43 @@ function withSeriesCover(bytes, cover) {
   return Buffer.from(zipSync(out));
 }
 
-/// The series cover, fetched once per sync and reused for every
-/// chapter of it. Null when it cannot be had, which is not an error:
-/// the chapter is still a chapter.
+/// Write `bytes` back as a CBZ with no series cover in it.
+///
+/// Null when there was none, so a caller can tell a file it left
+/// alone from one it rewrote.
+function withoutSeriesCover(bytes) {
+  const files = unzipSync(bytes);
+  if (!hasSeriesCover(files)) return null;
+
+  const out = {};
+  for (const [name, data] of Object.entries(files)) {
+    if (!name.startsWith(COVER_ENTRY)) out[name] = [data, { level: 0 }];
+  }
+  return Buffer.from(zipSync(out));
+}
+
+/// Which chapter carries the cover: the lowest-numbered one.
+///
+/// Only one does. A cover in every chapter means every chapter opens
+/// on the same picture before its first page and reads one page
+/// longer than it is — and nothing needs it there, because a reader
+/// shows the artwork once, on the series. What the catalog needs is a
+/// cover on the file the shelf takes its tile from, which is the first
+/// chapter.
+///
+/// Recomputed every sync rather than remembered, so a source that
+/// later publishes something earlier than chapter one hands the cover
+/// over to it.
+function coverBearer(all) {
+  let lead = null;
+  for (const c of all) {
+    if (!lead || Number(c.number) < Number(lead.number)) lead = c;
+  }
+  return lead;
+}
+
+/// The series cover, fetched once per sync. Null when it cannot be
+/// had, which is not an error: the chapter is still a chapter.
 async function seriesCover(mangaId, job) {
   if (!SERIES_COVER) return null;
   try {
@@ -518,6 +552,9 @@ async function syncSeries(ref, job) {
   const cover = await seriesCover(parsed.mangaId, job);
 
   const pathFor = (c) => join(folder, `${title} #${padNumber(c.number)}.cbz`);
+  const lead = coverBearer(all);
+  const leadPath = lead ? pathFor(lead) : null;
+
   const missing = [];
   const present = [];
   for (const c of all) {
@@ -526,25 +563,30 @@ async function syncSeries(ref, job) {
     else missing.push(c);
   }
 
-  // Chapters already on disk from before the cover was added, or from
-  // a run where it could not be fetched. Local work only — no network
-  // and no re-download — and skipped entirely for a file that already
-  // has one.
-  if (cover && present.length) {
-    let fixed = 0;
+  // Bring the files already on disk into line: the first chapter gets
+  // the cover, every other chapter loses it. Local work only — no
+  // network and no re-download — and a file already in the right state
+  // is rewritten not at all.
+  if (present.length) {
+    let added = 0;
+    let stripped = 0;
     for (const target of present) {
+      const wants = target === leadPath;
+      if (wants && !cover) continue;
       try {
-        const rebuilt = withSeriesCover(await readFile(target), cover);
+        const bytes = await readFile(target);
+        const rebuilt = wants ? withSeriesCover(bytes, cover) : withoutSeriesCover(bytes);
         if (!rebuilt) continue;
         const temp = `${target}.part`;
         await writeFile(temp, rebuilt);
         await rename(temp, target);
-        fixed += 1;
+        if (wants) added += 1; else stripped += 1;
       } catch (e) {
-        note(job, `could not add a cover to ${basename(target)}: ${e.message}`);
+        note(job, `could not rewrite ${basename(target)}: ${e.message}`);
       }
     }
-    if (fixed) note(job, `${info.title}: added the series cover to ${fixed} existing file(s)`);
+    if (added) note(job, `${info.title}: put the series cover on ${basename(leadPath)}`);
+    if (stripped) note(job, `${info.title}: took the cover page out of ${stripped} chapter(s)`);
   }
   if (!missing.length) {
     note(job, `${info.title}: already complete`);
@@ -585,7 +627,8 @@ async function syncSeries(ref, job) {
       }
       try {
         let bytes = await archive(SUWAYOMI, c.id);
-        if (cover) {
+        // Only the first chapter carries it — see `coverBearer`.
+        if (cover && pathFor(c) === leadPath) {
           try {
             bytes = withSeriesCover(bytes, cover) ?? bytes;
           } catch (e) {
