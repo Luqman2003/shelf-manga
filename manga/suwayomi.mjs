@@ -4,9 +4,10 @@
 // server above it asks for sources, results, chapters and bytes, and
 // has no idea what is answering.
 //
-// Ported from shelf-server's `drivers/suwayomi.mjs`, which was itself
-// ported out of the iOS app. The traps in the comments were all found
-// by running against a real server and none of them is guessable.
+// Ported from shelf-server's `drivers/suwayomi.mjs`, now deleted and
+// only in that repo's history, which was itself ported out of the iOS
+// app. The traps in the comments were all found by running against a
+// real server and none of them is guessable.
 
 const ENDPOINT = "/api/graphql";
 
