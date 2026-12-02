@@ -34,6 +34,16 @@ Suwayomi's CBZ carries a `ComicInfo.xml`:
 
 which is what lets the catalog file four hundred files under one series instead of listing four hundred books.
 
+## The folder is the identity
+
+Chapters land at `books/manga/<source>/<series>/<series> #0001.cbz`, and the source half is not decoration.
+
+A series title is not an identity. Two extensions both carry Black Clover; an aggregator carries it once per scanlation group. Flat, those copies' chapter files have identical names, so the second source silently overwrites the first and you end up with one series' worth of files holding two translations under one set of chapter numbers.
+
+It is also the only thing a catalog passes on about where a file came from. OPDS has no field for it and OPDShelf adds none — but every entry carries the file's path, so a reader can take the source back out of the folder and keep the two copies apart on the shelf. Shelf does exactly that.
+
+A series pulled before this layout existed is **moved** on the next sync, not re-fetched.
+
 ## What a sync actually does
 
 Suwayomi will only hand over a chapter it has already fetched — `/api/v1/chapter/<id>/download` answers **400** for anything else. So each chapter is four steps, not one:
@@ -77,7 +87,7 @@ handle /manga* {
 | `MANGA_BATCH_TIMEOUT_SECONDS` | `300` | How long one batch may take before it is left for the next sync. |
 | `MANGA_RECLAIM` | `true` | Delete Suwayomi's copy after the CBZ is safely written. |
 | `MANGA_SERIES_COVER` | `true` | Put the series cover first in each archive, so the catalog shows it. Costs one page per chapter — see below. |
-| `MANGA_SUBDIR` | `manga` | Where under `books/` the chapters land. |
+| `MANGA_SUBDIR` | `manga` | Where under `books/` the chapters land, as `<subdir>/<source>/<series>/`. |
 
 ## Covers
 

@@ -53,7 +53,9 @@
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { unzipSync, zipSync } from "fflate";
-import { mkdir, readFile, writeFile, rename, access } from "node:fs/promises";
+import {
+  mkdir, readFile, writeFile, rename, access, readdir, rmdir,
+} from "node:fs/promises";
 import { join, dirname, basename } from "node:path";
 
 import {
@@ -410,8 +412,40 @@ async function syncSeries(ref, job) {
   const title = safeName(info.title);
   if (job && !job.title) job.title = info.title;
 
-  const folder = join(SHELF_DIR, title);
+  // One folder per source, because a series title is not an identity.
+  //
+  // Two extensions both carry Black Clover, and an aggregator carries
+  // it once per scanlation group. Flat, those copies' chapter files
+  // have identical names and the second source silently overwrites
+  // the first — one series' worth of files holding two translations
+  // interleaved under one set of chapter numbers.
+  //
+  // The folder is also the only thing a catalog passes on about where
+  // a file came from. OPDS has no field for it and OPDShelf adds
+  // none, but every entry carries the file's path, so the app reads
+  // the source back out of the folder and keeps two copies of a title
+  // apart on the shelf.
+  const source = safeName(info.sourceName || "Unknown source");
+  const folder = join(SHELF_DIR, source, title);
   await mkdir(folder, { recursive: true });
+
+  // Series pulled before the layout had the source folder. Moved
+  // rather than re-fetched: the bytes are already right and only the
+  // path is old. Nothing to do once it has happened, because the flat
+  // folder is gone.
+  const flat = join(SHELF_DIR, title);
+  if (await exists(flat)) {
+    try {
+      const names = await readdir(flat);
+      for (const name of names) {
+        await rename(join(flat, name), join(folder, name));
+      }
+      await rmdir(flat);
+      note(job, `${info.title}: moved ${names.length} file(s) under ${source}/`);
+    } catch (e) {
+      note(job, `could not move ${title} under ${source}/: ${e.message}`);
+    }
+  }
 
   const all = await chapters(SUWAYOMI, parsed.mangaId);
   note(job, `${info.title}: ${all.length} chapter(s) at the source`);
