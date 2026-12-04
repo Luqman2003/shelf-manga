@@ -1,7 +1,7 @@
 # The manga shim.
 #
-# One dependency: fflate, to put the series cover at the front of a
-# chapter archive. Everything else is Node and a CA bundle — the work
+# One dependency: fflate, to put the series cover and the edition stamp
+# into a chapter archive. Everything else is Node and a CA bundle — the work
 # this does is HTTP to Suwayomi and bytes to disk.
 
 FROM node:22-alpine
@@ -13,7 +13,7 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --no-fund --no-audit
 
-COPY server.mjs suwayomi.mjs ./
+COPY server.mjs suwayomi.mjs archive.mjs ./
 
 # Everything this owns lives under /data, which is shared with
 # shelf-server: the catalog's books folder is in there, and the

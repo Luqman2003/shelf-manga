@@ -52,7 +52,6 @@
 
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { unzipSync, zipSync } from "fflate";
 import {
   mkdir, readFile, writeFile, rename, access, readdir, rmdir,
 } from "node:fs/promises";
@@ -63,6 +62,7 @@ import {
   chapters, enqueue, archive, forget, SuwayomiError,
   extensions, setExtension, refreshExtensions, thumbnail, asset,
 } from "./suwayomi.mjs";
+import { rebuild } from "./archive.mjs";
 
 const PORT = Number(process.env.MANGA_PORT || 3002);
 const HOST = process.env.MANGA_HOST || "0.0.0.0";
@@ -121,10 +121,6 @@ const RECLAIM = process.env.MANGA_RECLAIM !== "false";
 // if you would rather have the page count untouched and the tiles
 // ugly.
 const SERIES_COVER = process.env.MANGA_SERIES_COVER !== "false";
-
-/// The name it goes in under. Leading zeroes so it sorts before any
-/// page a source might name `001`, which is what makes it the cover.
-const COVER_ENTRY = "000_cover";
 
 const SYNC_INTERVAL_HOURS = Number(process.env.SYNC_INTERVAL_HOURS || 24);
 const JOB_TTL_MS = 60 * 60 * 1000;
@@ -192,55 +188,8 @@ function padNumber(n) {
 
 // ------------------------------------------------------- the cover
 //
-// A catalog derives a comic's cover from the first image in the
-// archive, so this puts the series' own cover there.
-//
-// Everything is written back STORED rather than deflated. Pages are
-// already JPEG or WebP, so compressing them again buys nothing and
-// costs the CPU of every chapter of every series.
-
-/// What the archive calls the cover, given the bytes' own type.
-function coverEntryName(type) {
-  const ext = /webp/.test(type) ? "webp" : /png/.test(type) ? "png" : "jpg";
-  return `${COVER_ENTRY}.${ext}`;
-}
-
-/// Does this archive already carry a series cover?
-function hasSeriesCover(files) {
-  return Object.keys(files).some((name) => name.startsWith(COVER_ENTRY));
-}
-
-/// Write `bytes` back as a CBZ whose first entry is the cover.
-///
-/// Object key order is insertion order, and `fflate` writes entries in
-/// that order, so putting the cover in first is what makes it first.
-/// The name also sorts before any page a source might call `001`,
-/// which is what a reader that sorts rather than trusts order needs.
-function withSeriesCover(bytes, cover) {
-  const files = unzipSync(bytes);
-  if (hasSeriesCover(files)) return null;
-
-  const out = { [coverEntryName(cover.type)]: [cover.bytes, { level: 0 }] };
-  for (const [name, data] of Object.entries(files)) {
-    out[name] = [data, { level: 0 }];
-  }
-  return Buffer.from(zipSync(out));
-}
-
-/// Write `bytes` back as a CBZ with no series cover in it.
-///
-/// Null when there was none, so a caller can tell a file it left
-/// alone from one it rewrote.
-function withoutSeriesCover(bytes) {
-  const files = unzipSync(bytes);
-  if (!hasSeriesCover(files)) return null;
-
-  const out = {};
-  for (const [name, data] of Object.entries(files)) {
-    if (!name.startsWith(COVER_ENTRY)) out[name] = [data, { level: 0 }];
-  }
-  return Buffer.from(zipSync(out));
-}
+// What changes inside an archive — the cover and the edition stamp —
+// is in archive.mjs.
 
 /// Which chapter carries the cover: the lowest-numbered one.
 ///
@@ -559,34 +508,42 @@ async function syncSeries(ref, job) {
   const present = [];
   for (const c of all) {
     const target = pathFor(c);
-    if (await exists(target)) present.push(target);
+    if (await exists(target)) present.push({ c, target });
     else missing.push(c);
   }
 
-  // Bring the files already on disk into line: the first chapter gets
-  // the cover, every other chapter loses it. Local work only — no
+  // What every chapter of this series should look like inside: the
+  // first one carries the cover and none of the others do, and every
+  // one is stamped with this ref. A lead chapter whose cover could not
+  // be fetched keeps whatever it has rather than losing a good one.
+  const shapeFor = (c) => {
+    const lead = pathFor(c) === leadPath;
+    return {
+      cover: lead ? (cover ?? undefined) : null,
+      ref: parsed.ref,
+      series: info.title,
+      number: c.number,
+    };
+  };
+
+  // Bring the files already on disk into line. Local work only — no
   // network and no re-download — and a file already in the right state
-  // is rewritten not at all.
+  // is rewritten not at all, so this costs one read per chapter.
   if (present.length) {
-    let added = 0;
-    let stripped = 0;
-    for (const target of present) {
-      const wants = target === leadPath;
-      if (wants && !cover) continue;
+    let rewritten = 0;
+    for (const { c, target } of present) {
       try {
-        const bytes = await readFile(target);
-        const rebuilt = wants ? withSeriesCover(bytes, cover) : withoutSeriesCover(bytes);
+        const rebuilt = rebuild(await readFile(target), shapeFor(c));
         if (!rebuilt) continue;
         const temp = `${target}.part`;
         await writeFile(temp, rebuilt);
         await rename(temp, target);
-        if (wants) added += 1; else stripped += 1;
+        rewritten += 1;
       } catch (e) {
         note(job, `could not rewrite ${basename(target)}: ${e.message}`);
       }
     }
-    if (added) note(job, `${info.title}: put the series cover on ${basename(leadPath)}`);
-    if (stripped) note(job, `${info.title}: took the cover page out of ${stripped} chapter(s)`);
+    if (rewritten) note(job, `${info.title}: brought ${rewritten} chapter(s) up to date (cover, edition stamp)`);
   }
   if (!missing.length) {
     note(job, `${info.title}: already complete`);
@@ -627,14 +584,14 @@ async function syncSeries(ref, job) {
       }
       try {
         let bytes = await archive(SUWAYOMI, c.id);
-        // Only the first chapter carries it — see `coverBearer`.
-        if (cover && pathFor(c) === leadPath) {
-          try {
-            bytes = withSeriesCover(bytes, cover) ?? bytes;
-          } catch (e) {
-            // A chapter with a readable cover beats no chapter.
-            note(job, `chapter ${c.number}: kept as it came (${e.message})`);
-          }
+        // The cover on the first chapter only (see `coverBearer`), and
+        // the edition stamp on all of them.
+        try {
+          bytes = rebuild(bytes, shapeFor(c)) ?? bytes;
+        } catch (e) {
+          // A chapter as it came beats no chapter. The next sync's pass
+          // over the files on disk tries again.
+          note(job, `chapter ${c.number}: kept as it came (${e.message})`);
         }
         const target = pathFor(c);
         // Written beside and renamed: a half-written CBZ that the

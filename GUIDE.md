@@ -1,11 +1,13 @@
 # Working on shelf-manga
 
-Two files do everything.
+Three files do everything, and a fourth tests the one that can quietly ruin a shelf.
 
 | File | What lives there |
 |---|---|
 | `manga/suwayomi.mjs` | Everything that knows the word GraphQL. Sources, search, details, chapters, enqueue, archive, reclaim. |
 | `manga/server.mjs` | The HTTP shim, the job model, `manga-library.txt`, and the sync loop. Knows nothing about GraphQL. |
+| `manga/archive.mjs` | What changes inside a chapter archive: the series cover and the edition stamp. Bytes in, bytes out. |
+| `manga/test.mjs` | Tests for `archive.mjs`. `npm test` in `manga/`. No Suwayomi needed. |
 
 If you are adding a second kind of upstream — a Komga, a Kavita, a folder of files someone drops in — it is a sibling of `suwayomi.mjs` with the same six functions, and `server.mjs` should not need an edit beyond picking which one to import.
 
@@ -23,7 +25,11 @@ If you are about to add a field that only makes sense for manga, add it to both 
 
 **Chapter id is not chapter position.** Suwayomi's `sourceOrder` is where a chapter sits in the series; `id` is the database row. For the first series you ever add the two coincide, so confusing them works perfectly on the thing you tested with and fetches the wrong chapter of everything else. Nothing in this repo addresses a chapter by anything but `id`.
 
-**The CBZ carries `ComicInfo.xml`.** Series, Number, Title, Summary, Writer. This is load-bearing: it is what lets OPDShelf file four hundred files under one series instead of listing four hundred books. If a future upstream does not write one, this service has to.
+**The CBZ carries `ComicInfo.xml`.** Series, Number, Title, Summary, Writer. This is load-bearing: it is what lets OPDShelf file four hundred files under one series instead of listing four hundred books. If a future upstream does not write one, `archive.mjs` writes a small one.
+
+**Every chapter is stamped with its series' ref.** `<shelf:SourceRef>sourceId:mangaId</shelf:SourceRef>`, added to Suwayomi's ComicInfo.xml under the same vocabulary shelf-novels stamps EPUBs with. A reading group compares this, not the title: two sources can carry one series in two translations, and page 12 of one is not page 12 of the other. New chapters are stamped on write; chapters already on disk are stamped by the next sync's pass over the files, which rewrites a file only when its cover or stamp is wrong. The stamp is written uncompressed, so the app can read it with two small Range requests instead of downloading the chapter.
+
+The ref is this server's own: `mangaId` is a row in this Suwayomi's database. Two members on two different servers hold different refs for the same series, so a group member gets the book from the proposer's library.
 
 **Chapters are written oldest first.** Deliberate, and worth keeping. Chapter one lands within seconds of tapping follow even on a long series, and the rest arrives behind the reader.
 
@@ -31,7 +37,7 @@ If you are about to add a field that only makes sense for manga, add it to both 
 
 ## Testing it
 
-There is no test suite yet; this was built and checked against a live Suwayomi. The useful manual pass, from the server:
+`npm test` in `manga/` covers the archive rewriting. The rest was built and checked against a live Suwayomi. The useful manual pass, from the server:
 
 ```bash
 curl -s localhost:3002/healthz
