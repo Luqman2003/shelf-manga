@@ -8,6 +8,7 @@
 // extensions for a series nobody has pulled yet, and putting it into
 // the pipeline that fills the shelf.
 //
+//   GET  /                                               -> the web page
 //   GET  /healthz
 //   GET  /plugins?lang=English
 //   POST /search   {q, lang?, plugins?[], all?, limit?}  -> {jobId}
@@ -63,6 +64,7 @@ import {
   extensions, setExtension, refreshExtensions, thumbnail, asset,
 } from "./suwayomi.mjs";
 import { rebuild } from "./archive.mjs";
+import { isForeign, sendPage } from "./page.mjs";
 
 const PORT = Number(process.env.MANGA_PORT || 3002);
 const HOST = process.env.MANGA_HOST || "0.0.0.0";
@@ -240,6 +242,18 @@ async function readLines(file) {
   } catch {
     return [];
   }
+}
+
+/// What each line was labelled with, after its `#`, for the web page:
+/// a ref alone says little to a person.
+async function readTitles(file) {
+  const raw = await readFile(file, "utf8").catch(() => "");
+  const titles = {};
+  for (const line of raw.split("\n")) {
+    const [ref, ...label] = line.split("#");
+    if (ref.trim() && label.join("#").trim()) titles[ref.trim()] = label.join("#").trim();
+  }
+  return titles;
 }
 
 async function appendLine(file, line, comment) {
@@ -693,6 +707,9 @@ const server = createServer(async (req, res) => {
     return res.end();
   }
 
+  if (req.method === "GET" && pathname === "/") return sendPage(res, "manga");
+  if (isForeign(req, SUWAYOMI.publicBase)) return send(res, 403, { error: "not from another website" });
+
   try {
     if (req.method === "GET" && pathname === "/plugins") {
       const lang = url.searchParams.get("lang") || "";
@@ -746,10 +763,10 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && pathname === "/library") {
-      return send(res, 200, { entries: await readLines(LIBRARY_FILE) });
+      return send(res, 200, { entries: await readLines(LIBRARY_FILE), titles: await readTitles(LIBRARY_FILE) });
     }
 
-    if (req.method === "GET" && pathname === "/sync") {
+    if ((req.method === "GET" || req.method === "POST") && pathname === "/sync") {
       const job = newJob("sync");
       finish(job, syncAll(job));
       return send(res, 202, publicJob(job));

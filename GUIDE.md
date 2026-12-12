@@ -1,12 +1,13 @@
 # Working on shelf-manga
 
-Three files do everything, and a fourth tests the one that can quietly ruin a shelf.
+Three files do the work, two more are the web page, and the tests cover the parts that can fail quietly.
 
 | File | What lives there |
 |---|---|
 | `manga/suwayomi.mjs` | Everything that knows the word GraphQL. Sources, search, details, chapters, enqueue, archive, reclaim. |
 | `manga/server.mjs` | The HTTP shim, the job model, `manga-library.txt`, and the sync loop. Knows nothing about GraphQL. |
 | `manga/archive.mjs` | What changes inside a chapter archive: the series cover and the edition stamp. Bytes in, bytes out. |
+| `manga/page.html`, `manga/page.mjs` | The web page at `/manga/`, and the check that refuses requests other websites start. The same files as in shelf-novels: change one, copy to the other. |
 | `manga/test.mjs` | Tests for `archive.mjs`. `npm test` in `manga/`. No Suwayomi needed. |
 
 If you are adding a second kind of upstream — a Komga, a Kavita, a folder of files someone drops in — it is a sibling of `suwayomi.mjs` with the same six functions, and `server.mjs` should not need an edit beyond picking which one to import.
@@ -37,7 +38,7 @@ The ref is this server's own: `mangaId` is a row in this Suwayomi's database. Tw
 
 ## Testing it
 
-`npm test` in `manga/` covers the archive rewriting. The rest was built and checked against a live Suwayomi. The useful manual pass, from the server:
+`npm test` in `manga/` covers the archive rewriting and the page's cross-site check. The rest was built and checked against a live Suwayomi. The useful manual pass, from the server:
 
 ```bash
 curl -s localhost:3002/healthz

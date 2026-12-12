@@ -13,7 +13,7 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --no-fund --no-audit
 
-COPY server.mjs suwayomi.mjs archive.mjs ./
+COPY server.mjs suwayomi.mjs archive.mjs page.mjs page.html ./
 
 # Everything this owns lives under /data, which is shared with
 # shelf-server: the catalog's books folder is in there, and the

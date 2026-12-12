@@ -108,6 +108,16 @@ cp .env.example .env   # set SHELF_DATA and ADMIN_PASSWORD from shelf-server
 
 **No Caddyfile edit.** shelf-server already routes `/manga`; set `MANGA_UPSTREAM` in *its* `.env` only if you rename this service.
 
+## The web page
+
+Open `<your origin>/manga/` in a browser and sign in with your Shelf
+login. You can search, add what you find and see what you follow, and install
+the extensions that searching needs.
+What you add is written to the library folder and shows up in the app.
+
+The page only answers itself: a request that another website started is
+refused, because your browser would send your login along with it.
+
 ## Configuration
 
 | Variable | Default | What it does |
