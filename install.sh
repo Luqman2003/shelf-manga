@@ -11,7 +11,8 @@ cd "$(dirname "$0")"
 die() { echo "$*" >&2; exit 1; }
 
 docker info >/dev/null 2>&1 || die \
-  "Docker isn't running. Open Docker Desktop, wait until it says it is running, then run this again."
+  "Can't reach Docker. Check that it is running, then run this again.
+On Linux, also check that your user is in the docker group."
 
 # --- find shelf-server -------------------------------------------------
 
