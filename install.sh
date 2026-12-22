@@ -72,6 +72,16 @@ set -a; . ./.env; set +a
 
 [[ -d "$SHELF_DATA" ]] || { echo "SHELF_DATA does not exist: $SHELF_DATA" >&2; exit 1; }
 
+# The server's address can change later, and covers and links built on the
+# old one stop loading. SHELF_DATA says which server this belongs to.
+server_env="$(dirname "$SHELF_DATA")/.env"
+base=$(read_var "$server_env" BASE_URL || true)
+if [ -n "$base" ] && [ "$base" != "${BASE_URL:-}" ]; then
+  sed "s|^BASE_URL=.*|BASE_URL=${base}|" .env > .env.new && cat .env.new > .env && rm .env.new
+  export BASE_URL="$base"
+  echo "Changed the address to ${base}, matching shelf-server."
+fi
+
 NETWORK="${SHELF_NETWORK:-shelf}"
 docker network inspect "$NETWORK" >/dev/null 2>&1 \
   || { echo "the '$NETWORK' network is missing — start shelf-server first" >&2; exit 1; }
