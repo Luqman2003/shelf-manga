@@ -67,44 +67,19 @@ Re-running is cheap: a chapter already on the disk is never asked for again, so 
 
 shelf-server first — it creates the `shelf` network and owns the books folder.
 
-### Suwayomi
-
-This fetches *through* Suwayomi, so one has to be on that network under the name `suwayomi`. Nothing else documents this, so: alongside your shelf-server checkout,
-
 ```bash
-mkdir -p suwayomi/data && cd suwayomi
+git clone https://github.com/Luqman2003/shelf-manga
+cd shelf-manga
+./install.sh ../shelf-server
 ```
 
-Create the data directory **before** starting it. Docker makes a missing bind-mount source itself, owned by root, and Suwayomi runs as uid 1000 — it then crash-loops on `server.conf: Permission denied`.
+New to this? [The guide](https://luqman2003.github.io/shelf-server/manga) goes one step at a time.
 
-`docker-compose.yml`:
+`install.sh` reads your shelf-server `.env` for the password, address and data folder, and writes a matching `.env` here.
 
-```yaml
-services:
-  suwayomi:
-    image: ghcr.io/suwayomi/suwayomi-server:stable
-    volumes:
-      - ./data:/home/suwayomi/.local/share/Tachidesk
-    expose: ["4567"]
-    networks: [shelf]
-    restart: unless-stopped
+This fetches *through* Suwayomi, so the installer starts one beside it, in the `suwayomi` profile of `docker-compose.yml`. If a container called `suwayomi` is already on the `shelf` network, it uses that one instead: two answering to the same name would each get half the requests. `COMPOSE_PROFILES` in `.env` records which. No port is published, because nothing outside the network needs to reach it.
 
-networks:
-  shelf:
-    name: "${SHELF_NETWORK:-shelf}"
-    external: true
-```
-
-No published port: nothing outside the network needs to reach it. The app talks to this service, and this service proxies the covers and extension icons that live on Suwayomi.
-
-### Then this
-
-```bash
-cp .env.example .env   # set SHELF_DATA and ADMIN_PASSWORD from shelf-server
-./install.sh
-```
-
-`install.sh` builds, starts, and points Suwayomi at an extension repository — a fresh one has none, and with none there is nothing to install, so every search answers nothing. It adds to whatever repositories are already set rather than replacing them, and a second run changes nothing. `EXTENSION_REPOS=` in `.env` picks a different one, or blank leaves Suwayomi alone.
+It then points Suwayomi at an extension repository. A fresh one has none, and with none there is nothing to install, so every search answers nothing. It adds to whatever repositories are already set rather than replacing them, and a second run changes nothing. `EXTENSION_REPOS=` in `.env` picks a different one, or blank leaves Suwayomi alone.
 
 **No Caddyfile edit.** shelf-server already routes `/manga`; set `MANGA_UPSTREAM` in *its* `.env` only if you rename this service.
 

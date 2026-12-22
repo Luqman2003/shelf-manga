@@ -1,9 +1,67 @@
 #!/usr/bin/env bash
 # shelf-manga — bring it up beside shelf-server.
+#
+#   ./install.sh ../shelf-server     read settings from a checkout
+#   ./install.sh                     look in the usual places
+#
+# Idempotent: re-running keeps your existing .env.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-[[ -f .env ]] || { cp .env.example .env; echo "wrote .env — set SHELF_DATA and ADMIN_PASSWORD, then run this again"; exit 1; }
+die() { echo "$*" >&2; exit 1; }
+
+docker info >/dev/null 2>&1 || die \
+  "Docker isn't running. Open Docker Desktop, wait until it says it is running, then run this again."
+
+# --- find shelf-server -------------------------------------------------
+
+find_server() {
+  local candidate
+  for candidate in "${1:-}" ../shelf-server ../Shelf-server ~/shelf-server; do
+    [ -n "$candidate" ] || continue
+    [ -f "$candidate/.env" ] && [ -d "$candidate/data" ] && {
+      (cd "$candidate" && pwd); return 0
+    }
+  done
+  return 1
+}
+
+read_var() {  # read_var FILE NAME — the value, unquoted, or empty
+  awk -F= -v k="$2" '$1 == k { sub(/^[^=]*=/, ""); gsub(/^"|"$/, ""); print; exit }' "$1" 2>/dev/null
+}
+
+# --- .env --------------------------------------------------------------
+
+if [[ ! -f .env ]]; then
+  server=$(find_server "${1:-}") || die \
+    "Could not find shelf-server. Install it first, then run:  ./install.sh /path/to/shelf-server"
+
+  password=$(read_var "$server/.env" ADMIN_PASSWORD)
+  username=$(read_var "$server/.env" ADMIN_USERNAME)
+  base=$(read_var "$server/.env" BASE_URL)
+  network=$(read_var "$server/.env" SHELF_NETWORK)
+  [[ -n "$password" ]] || die "shelf-server's .env has no ADMIN_PASSWORD. Run its install.sh first."
+
+  # Two containers called suwayomi on one network would each get half the
+  # requests, so somebody who already runs one keeps theirs.
+  profile=suwayomi
+  if docker ps -a --filter "network=${network:-shelf}" \
+      --format '{{.Names}} {{.Label "com.docker.compose.service"}}' | grep -qw suwayomi; then
+    profile=
+  fi
+
+  sed -e "s|^SHELF_DATA=.*|SHELF_DATA=${server}/data|" \
+      -e "s|^ADMIN_USERNAME=.*|ADMIN_USERNAME=${username:-shelf}|" \
+      -e "s|^ADMIN_PASSWORD=.*|ADMIN_PASSWORD=${password}|" \
+      -e "s|^BASE_URL=.*|BASE_URL=${base}|" \
+      -e "s|^SHELF_NETWORK=.*|SHELF_NETWORK=${network:-shelf}|" \
+      -e "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=${profile}|" \
+      -e "s|^SHELF_UID=.*|SHELF_UID=$(id -u)|" \
+      -e "s|^SHELF_GID=.*|SHELF_GID=$(id -g)|" \
+      .env.example > .env
+  chmod 600 .env
+  echo "Read the settings from ${server}"
+fi
 
 # shellcheck source=/dev/null
 set -a; . ./.env; set +a
@@ -17,6 +75,7 @@ NETWORK="${SHELF_NETWORK:-shelf}"
 docker network inspect "$NETWORK" >/dev/null 2>&1 \
   || { echo "the '$NETWORK' network is missing — start shelf-server first" >&2; exit 1; }
 
+echo "Starting shelf-manga. The first time downloads about 700 MB, so it can take a while…"
 docker compose up -d --build
 
 # ---------------------------------------------------------- extensions
@@ -47,7 +106,12 @@ configure_repos() {
   local wanted="${EXTENSION_REPOS:-}" current payload
   [[ -n "$wanted" ]] || return 0
 
-  current=$(suwayomi_query '{"query":"query{settings{extensionRepos}}"}') || true
+  # A Suwayomi started a moment ago takes a while to answer the first time.
+  for _ in $(seq 1 30); do
+    current=$(suwayomi_query '{"query":"query{settings{extensionRepos}}"}') || true
+    [[ "$current" == *extensionRepos* ]] && break
+    sleep 4
+  done
   if [[ "$current" != *extensionRepos* ]]; then
     echo >&2
     echo "could not reach Suwayomi at ${SUWAYOMI_URL:-http://suwayomi:4567}, so its" >&2
@@ -79,9 +143,16 @@ print(json.dumps({
 
   if [[ "$(suwayomi_query "$payload")" == *extensionRepos* ]]; then
     echo "added the extension repository to Suwayomi"
-    # Fetch the index now, so the Extensions screen has something in it
-    # the first time it is opened rather than the second.
-    suwayomi_query '{"query":"mutation{fetchExtensions(input:{}){extensions{pkgName}}}"}' >/dev/null || true
+    # Fetch the index now, so the page has something in it the first time
+    # it is opened. Suwayomi reads a new repository in the background and
+    # answers with an empty list until it has.
+    local listed=""
+    for _ in $(seq 1 15); do
+      listed=$(suwayomi_query '{"query":"mutation{fetchExtensions(input:{}){extensions{pkgName}}}"}') || true
+      [[ "$listed" == *pkgName* ]] && break
+      sleep 2
+    done
+    [[ "$listed" == *pkgName* ]] || echo "the list of extensions is still empty. On the page, choose Refresh the list." >&2
   else
     echo "could not set the extension repository — Suwayomi kept its own" >&2
   fi
@@ -90,5 +161,11 @@ print(json.dumps({
 configure_repos
 
 echo
-echo "up. shelf-server's Caddyfile already routes /manga — set"
-echo "MANGA_UPSTREAM in its .env only if you renamed this service."
+echo "shelf-manga is running."
+echo
+echo "  Open this page and sign in with your Shelf Server login:"
+echo
+echo "      ${BASE_URL:-http://127.0.0.1:3000}/manga/"
+echo
+echo "  Under Sources, install an extension. Then search and choose Add."
+echo

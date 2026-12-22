@@ -5,7 +5,7 @@
 # into the same folder the catalog serves.
 #
 # It is an add-on to shelf-server exactly the way shelf-novels is.
-# Install shelf-server first, then Suwayomi, then this. Three things
+# Install shelf-server first, then this. Three things
 # tie them together and all three are deliberate.
 #
 #   SHELF_DATA     the folder shelf-server keeps its books in. This
@@ -23,7 +23,8 @@
 #                  is what keeps the app seeing ONE origin, which is
 #                  what lets it hold one password for the whole server.
 #
-# Suwayomi has to be on that network too. Its own compose file needs:
+# If you run your own Suwayomi, it has to be on that network too. Its
+# compose file needs:
 #
 #   networks:
 #     - default
@@ -84,6 +85,23 @@ services:
     networks:
       - shelf
     restart: unless-stopped
+
+  # Behind a profile, so an install that already has its own Suwayomi on
+  # this network does not get a second one answering to the same name.
+  suwayomi:
+    image: ghcr.io/suwayomi/suwayomi-server:stable
+    profiles: [suwayomi]
+    volumes:
+      # A named volume rather than a folder: Docker creates a missing folder
+      # as root, and Suwayomi, which is not root, then cannot write to it.
+      - suwayomi:/home/suwayomi/.local/share/Tachidesk
+    expose: ["4567"]
+    networks:
+      - shelf
+    restart: unless-stopped
+
+volumes:
+  suwayomi:
 
 networks:
   shelf:
