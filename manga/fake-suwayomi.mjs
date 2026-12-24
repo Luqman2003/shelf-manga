@@ -24,6 +24,9 @@ const EXTENSIONS = [
   { pkg: "ext.en.adult", name: "After Dark", lang: "en", langs: ["en"], adult: true },
   { pkg: "ext.en.old", name: "Old Edition", lang: "en", langs: ["en"], installed: false, update: true },
   ...Array.from({ length: 60 }, (_, i) => ({ pkg: `ext.x${i}`, name: `Library ${i + 1}`, lang: ["en", "es", "id", "pt-BR"][i % 4], langs: [["en", "es", "id", "pt-BR"][i % 4]] })),
+  // Its file was replaced since the list was read.
+  { pkg: "ext.en.moved", name: "Moved On", lang: "en", langs: ["en"], stale: true },
+  { pkg: "ext.en.gone", name: "Gone For Good", lang: "en", langs: ["en"], gone: true },
 ];
 
 export function startFake({ port = 0, slow = 0, chapters = 7, installed } = {}) {
@@ -31,6 +34,8 @@ export function startFake({ port = 0, slow = 0, chapters = 7, installed } = {}) 
   const mangas = new Map();   // id -> { title, source }
   const held = new Set();     // chapter ids it has "downloaded"
   const asked = [];           // [source id, query], for the tests to read
+  let reads = 0;              // times the list of extensions was read again
+  let offline = false;
   const pause = (ms) => new Promise((r) => setTimeout(r, ms * slow));
 
   const sources = () => exts.filter((e) => e.installed).flatMap((e) =>
@@ -67,11 +72,20 @@ export function startFake({ port = 0, slow = 0, chapters = 7, installed } = {}) 
       const e = exts.find((x) => x.pkg === v.id);
       // As the real one does: no error, just nothing there.
       if (!e) return { updateExtension: { extension: null } };
+      if ((e.stale || e.gone) && !query.includes("uninstall: true")) {
+        throw new Error("Exception while fetching data (/updateExtension) : HTTP error 404\njava.lang.Exception: HTTP error 404\n\tat suwayomi.tachidesk.manga.impl.util.network.OkHttpKt$await$2$1.onResponse(OkHttp.kt:28)");
+      }
       e.installed = !query.includes("uninstall: true");
       if (query.includes("update: true")) e.update = false;
       return { updateExtension: { extension: { pkgName: e.pkg, isInstalled: e.installed, hasUpdate: false } } };
     }
-    if (query.includes("fetchExtensions")) { await pause(1500); return {}; }
+    if (query.includes("fetchExtensions")) {
+      await pause(1500);
+      if (offline) throw new Error("java.net.UnknownHostException: github.com");
+      reads += 1;
+      for (const e of exts) e.stale = false;
+      return {};
+    }
     if (query.includes("extensions {")) {
       return { extensions: { nodes: exts.map((e) => ({
         pkgName: e.pkg, name: e.name, lang: e.lang, versionName: "1.4.2", isInstalled: e.installed, hasUpdate: e.installed && Boolean(e.update),
@@ -121,7 +135,7 @@ export function startFake({ port = 0, slow = 0, chapters = 7, installed } = {}) 
     res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(out));
   });
   return new Promise((resolve) => server.listen(port, "127.0.0.1", () =>
-    resolve({ url: `http://127.0.0.1:${server.address().port}`, asked, pace: (n) => { slow = n; }, close: () => { server.close(); server.closeAllConnections(); } })));
+    resolve({ url: `http://127.0.0.1:${server.address().port}`, asked, reads: () => reads, offline: (on) => { offline = on; }, pace: (n) => { slow = n; }, close: () => { server.close(); server.closeAllConnections(); } })));
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

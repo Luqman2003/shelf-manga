@@ -175,6 +175,30 @@ test("an install that did nothing is not called installed", async () => {
   assert.match(job.error, /doesn’t know that extension/);
 });
 
+test("an install from an old list reads the list again", async () => {
+  const before = fake.reads();
+  const job = await change("ext.en.moved", "install");
+  assert.equal(job.state, "done", job.error);
+  assert.equal(fake.reads(), before + 1);
+  await change("ext.en.moved", "uninstall");
+});
+
+test("a file missing from the newest list too is said plainly, after one more try", async () => {
+  const before = fake.reads();
+  const job = await change("ext.en.gone", "install");
+  assert.equal(job.state, "error");
+  assert.match(job.error, /^its download is missing/);
+  assert.equal(fake.reads(), before + 1);
+});
+
+test("a list that can’t be read again is said plainly", async () => {
+  fake.offline(true);
+  const job = await change("ext.en.gone", "install");
+  fake.offline(false);
+  assert.equal(job.state, "error");
+  assert.match(job.error, /list of extensions is old/);
+});
+
 test("a multiplication sign counts as the x people type", () => {
   assert.equal(score("spy x family", "Spy×Family"), 1);
 });

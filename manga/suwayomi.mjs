@@ -363,6 +363,9 @@ export async function extensions(cfg) {
   }));
 }
 
+/// Suwayomi passes on what the download said, a Java stack trace after it.
+const isGone = (e) => e instanceof SuwayomiError && /HTTP error 404\b/.test(e.message);
+
 /// Install, remove or update one extension.
 ///
 /// This asks another machine to install software. Worth noticing every
@@ -371,7 +374,7 @@ export async function extensions(cfg) {
 export async function setExtension(cfg, pkgName, action) {
   const patch = { install: "install: true", uninstall: "uninstall: true", update: "update: true" }[action];
   if (!patch) throw new SuwayomiError(`unknown extension action: ${action}`);
-  const data = await gql(
+  const ask = () => gql(
     cfg,
     `mutation E($id: String!) {
       updateExtension(input: { id: $id, patch: { ${patch} } }) {
@@ -381,6 +384,25 @@ export async function setExtension(cfg, pkgName, action) {
     { id: pkgName },
     180_000
   );
+  let data;
+  try {
+    data = await ask();
+  } catch (e) {
+    if (!isGone(e)) throw e;
+    // A repository deletes an extension's file when it puts out the next
+    // version, and Suwayomi goes on asking for the one it read about.
+    try {
+      await refreshExtensions(cfg);
+    } catch {
+      throw new SuwayomiError("your server’s list of extensions is old, and it couldn’t get a new one. Try again in a few minutes.");
+    }
+    try {
+      data = await ask();
+    } catch (again) {
+      if (!isGone(again)) throw again;
+      throw new SuwayomiError("its download is missing, even in the newest list. Try again tomorrow, or choose another extension.");
+    }
+  }
   // Suwayomi does not call either of these an error: it answers with no
   // extension for one it does not know, and with the extension as it was
   // when the download failed.

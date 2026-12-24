@@ -43,6 +43,8 @@ The ref is this server's own: `mangaId` is a row in this Suwayomi's database. Tw
 
 **Edits to `manga-library.txt` take turns.** Each one reads the file and writes it back, so several series added at once used to leave only the last one followed. Go through `appendLine` and `removeLine`.
 
+**An extension's file goes away when its next version comes out.** Suwayomi keeps the list it last read, so an install from an old list gets a 404. `setExtension` then reads the list again and asks once more. A second 404 means the newest list is wrong too, and the reader is told so.
+
 ## The page
 
 It is a website in Shelf's style, not a copy of the app: the same type, colours, buttons and covers, laid out under an ordinary header at every width. To work on it without a real Suwayomi, run the stand-in and point the service at it:
