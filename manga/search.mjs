@@ -44,6 +44,8 @@ export const searchable = (everything) => everything.filter((s) => s.id !== LOCA
 /// the same title. Any alphabet, because people search in Japanese.
 function words(text) {
   return String(text)
+    // Written both ways: SPY x FAMILY, Spy×Family.
+    .replaceAll("×", "x")
     .normalize("NFKD")
     .replace(/\p{M}+/gu, "")
     .toLowerCase()

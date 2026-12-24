@@ -169,6 +169,16 @@ test("stopping part way keeps what arrived, and adding again finishes it", async
   assert.equal(item.chapters, 7);
 });
 
+test("an install that did nothing is not called installed", async () => {
+  const job = await settle(`/jobs/${(await call("/extensions/ext.en.nowhere", { action: "install" })).jobId}`);
+  assert.equal(job.state, "error");
+  assert.match(job.error, /doesn’t know that extension/);
+});
+
+test("a multiplication sign counts as the x people type", () => {
+  assert.equal(score("spy x family", "Spy×Family"), 1);
+});
+
 test("several added at once are all followed", async () => {
   const { results } = await search({ q: "punch" });
   const refs = results.slice(0, 4).map((r) => r.ref);

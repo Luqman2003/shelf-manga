@@ -65,9 +65,11 @@ export function startFake({ port = 0, slow = 0, chapters = 7, installed } = {}) 
     if (query.includes("updateExtension")) {
       await pause(1500);
       const e = exts.find((x) => x.pkg === v.id);
+      // As the real one does: no error, just nothing there.
+      if (!e) return { updateExtension: { extension: null } };
       e.installed = !query.includes("uninstall: true");
       if (query.includes("update: true")) e.update = false;
-      return {};
+      return { updateExtension: { extension: { pkgName: e.pkg, isInstalled: e.installed, hasUpdate: false } } };
     }
     if (query.includes("fetchExtensions")) { await pause(1500); return {}; }
     if (query.includes("extensions {")) {

@@ -785,7 +785,7 @@ function drawSearch() {
     if (running || !failed.length) return [];
     const text = failed.length === 1
       ? `${failed[0].name} didn’t answer: ${failed[0].error}.`
-      : failed.length <= 3 ? `${failed.map((f) => f.name).join(", ").replace(/, ([^,]*)$/, " and $1")} didn’t answer.`
+      : failed.length <= 3 ? `${failed.map((f) => `${f.name} (${f.error})`).join(", ").replace(/, ([^,]*)$/, " and $1")} didn’t answer.`
       : `${failed.length} of ${asked.length} sources didn’t answer. That is normal for a wide search.`;
     return [h("div", { class: "notice" }, h("span", { class: "grow" }, text), pill("Try again", () => run(s, { plugins: failed.map((f) => f.id) })))];
   });

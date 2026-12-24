@@ -371,7 +371,7 @@ export async function extensions(cfg) {
 export async function setExtension(cfg, pkgName, action) {
   const patch = { install: "install: true", uninstall: "uninstall: true", update: "update: true" }[action];
   if (!patch) throw new SuwayomiError(`unknown extension action: ${action}`);
-  await gql(
+  const data = await gql(
     cfg,
     `mutation E($id: String!) {
       updateExtension(input: { id: $id, patch: { ${patch} } }) {
@@ -381,6 +381,16 @@ export async function setExtension(cfg, pkgName, action) {
     { id: pkgName },
     180_000
   );
+  // Suwayomi does not call either of these an error: it answers with no
+  // extension for one it does not know, and with the extension as it was
+  // when the download failed.
+  const now = data.updateExtension?.extension;
+  if (!now && action !== "uninstall") {
+    throw new SuwayomiError("your server doesn’t know that extension. Check for updates to the list, then try again.");
+  }
+  if (now && now.isInstalled !== (action !== "uninstall")) {
+    throw new SuwayomiError(`Suwayomi could not ${action} it. Try again in a minute.`);
+  }
 }
 
 /// Re-read the repositories, so newly published extensions appear.

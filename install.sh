@@ -163,7 +163,7 @@ print(json.dumps({
       [[ "$listed" == *pkgName* ]] && break
       sleep 2
     done
-    [[ "$listed" == *pkgName* ]] || echo "the list of extensions is still empty. On the page, choose Refresh the list." >&2
+    [[ "$listed" == *pkgName* ]] || echo "the list of extensions is still empty. On the page, open Extensions and choose Check for updates." >&2
   else
     echo "could not set the extension repository — Suwayomi kept its own" >&2
   fi
