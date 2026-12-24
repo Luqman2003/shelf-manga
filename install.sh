@@ -163,7 +163,7 @@ print(json.dumps({
       [[ "$listed" == *pkgName* ]] && break
       sleep 2
     done
-    [[ "$listed" == *pkgName* ]] || echo "the list of extensions is still empty. On the page, choose Refresh the list." >&2
+    [[ "$listed" == *pkgName* ]] || echo "the list of extensions is still empty. On the page, open Extensions and choose Check for updates." >&2
   else
     echo "could not set the extension repository — Suwayomi kept its own" >&2
   fi
@@ -178,5 +178,5 @@ echo "  Open this page and sign in with your Shelf Server login:"
 echo
 echo "      ${BASE_URL:-http://127.0.0.1:3000}/manga/"
 echo
-echo "  Under Sources, install an extension. Then search and choose Add."
+echo "  Under Extensions, install one. Then search and press + on what you want."
 echo

@@ -10,9 +10,12 @@ GET  /plugins?lang=en
 POST /search   {q, lang?, plugins?[], all?, limit?}  -> {jobId}
 GET  /search/:jobId                                  -> partial results
 POST /follow   {ref}                                 -> {jobId}
+POST /unfollow {ref}                                 -> what is on the shelf stays
+GET  /details?ref=                                   -> summary, author, chapter count
+GET  /jobs                                           -> every follow and sync
 GET  /jobs/:jobId
 GET  /library
-GET  /sync
+GET  /sync                                           -> {jobId}
 ```
 
 A `ref` is `sourceId:mangaId`, the manga equivalent of the novel shim's `plugin:path`. It is one line in `manga-library.txt`, which is the source of truth and is meant to be edited by hand too.
@@ -86,9 +89,13 @@ It then points Suwayomi at an extension repository. A fresh one has none, and wi
 ## The web page
 
 Open `<your origin>/manga/` in a browser and sign in with your Shelf
-login. You can search, add what you find and see what you follow, and install
-the extensions that searching needs.
-What you add is written to the library folder and shows up in the app.
+login. Install an extension for a site you use, search, and press + on
+what you want. Adding carries on if you close the page. What you add is
+written to the library folder and shows up in the app; stopping leaves
+the chapters you already have.
+
+A search asks every extension you have installed, whatever its language.
+If a site doesn't answer, the page says which one and why.
 
 The page only answers itself: a request that another website started is
 refused, because your browser would send your login along with it.
@@ -104,6 +111,7 @@ refused, because your browser would send your login along with it.
 | `SYNC_INTERVAL_HOURS` | `24` | Hours between automatic pulls. `0` for manual only. |
 | `MANGA_BATCH` | `3` | Chapters fetched at once. |
 | `MANGA_BATCH_TIMEOUT_SECONDS` | `300` | How long one batch may take before it is left for the next sync. |
+| `MANGA_POLL_SECONDS` | `2` | How often to ask Suwayomi how a download is going. |
 | `MANGA_RECLAIM` | `true` | Delete Suwayomi's copy after the CBZ is safely written. |
 | `MANGA_SERIES_COVER` | `true` | Put the series cover first in each archive, so the catalog shows it. Costs one page per chapter — see below. |
 | `MANGA_SUBDIR` | `manga` | Where under `books/` the chapters land, as `<subdir>/<source>/<series>/`. |
