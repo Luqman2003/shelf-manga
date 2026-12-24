@@ -5,244 +5,1029 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf</title>
 <style>
-  :root { color-scheme: light dark; --line: color-mix(in srgb, CanvasText 16%, transparent); --soft: color-mix(in srgb, CanvasText 62%, transparent); }
+  /* The app's own look: these are the values in its Design/Tokens.swift.
+     Ink at an opacity rather than greys, one accent, capsule buttons. */
+  @font-face { font-family: Manrope; src: url("Manrope.ttf"); font-weight: 200 800; font-display: swap; }
+  :root {
+    color-scheme: light dark;
+    --canvas: #fff; --card: #fff; --ink: #000; --ink-rgb: 0 0 0;
+    --muted: rgb(var(--ink-rgb) / .56); --line: rgb(var(--ink-rgb) / .08); --rule: rgb(var(--ink-rgb) / .16);
+    --fill: rgb(var(--ink-rgb) / .05); --hover: rgb(var(--ink-rgb) / .04);
+    --accent: #6f36ff; --accent-text: #6f36ff; --accent-lit: #7d4aff;
+    --wash: rgb(111 54 255 / .10); --wash-hover: rgb(111 54 255 / .16); --on-wash: #6f36ff;
+    --danger: #d81b72; --danger-wash: rgb(255 47 142 / .10); --danger-hover: rgb(255 47 142 / .16);
+    --success: #087a48;
+  }
+  @media (prefers-color-scheme: dark) { :root {
+    --canvas: #141517; --card: #1f2023; --ink: #f1f1ee; --ink-rgb: 241 241 238;
+    --muted: rgb(var(--ink-rgb) / .62); --line: rgb(var(--ink-rgb) / .16); --rule: rgb(var(--ink-rgb) / .28);
+    --fill: rgb(var(--ink-rgb) / .08); --hover: rgb(var(--ink-rgb) / .07);
+    --accent-text: #b49bff; --wash: rgb(111 54 255 / .32); --wash-hover: rgb(111 54 255 / .42); --on-wash: var(--ink);
+    --danger: #ff6fb1; --danger-wash: rgb(255 47 142 / .2); --danger-hover: rgb(255 47 142 / .3);
+    --success: #00e08c;
+  } }
+  @media (prefers-contrast: more) { :root {
+    --muted: rgb(var(--ink-rgb) / .76); --line: rgb(var(--ink-rgb) / .22); --rule: rgb(var(--ink-rgb) / .5);
+  } }
+
   * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.5 -apple-system, system-ui, sans-serif; background: Canvas; color: CanvasText; }
-  main { max-width: 44rem; margin: 0 auto; padding: 2rem 1rem 4rem; }
-  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
-  h2 { font-size: 1.05rem; margin: 2.25rem 0 .5rem; }
-  p { margin: .35rem 0; }
-  .soft { color: var(--soft); font-size: .9rem; }
-  form, .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-  input[type=search] { flex: 1 1 14rem; min-width: 0; font: inherit; padding: .55rem .75rem; border: 1px solid var(--line); border-radius: 8px; background: Field; color: FieldText; }
-  button { font: inherit; padding: .5rem .9rem; border: 1px solid var(--line); border-radius: 8px; background: ButtonFace; color: ButtonText; cursor: pointer; }
-  button:disabled { opacity: .55; cursor: default; }
-  ul { list-style: none; margin: .5rem 0 0; padding: 0; }
-  li { display: flex; gap: .75rem; align-items: center; padding: .6rem 0; border-top: 1px solid var(--line); }
-  li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  li img { width: 40px; height: 56px; object-fit: cover; border-radius: 4px; background: var(--line); flex: none; }
-  li img.icon { height: 40px; border-radius: 8px; }
   [hidden] { display: none !important; }
+  body { margin: 0; background: var(--canvas); color: var(--ink); font: 340 16px/1.45 Manrope, -apple-system, system-ui, sans-serif; letter-spacing: -.14px; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, p { margin: 0; font-weight: inherit; }
+  h1 { font-size: 32px; font-weight: 540; letter-spacing: -.9px; line-height: 1.2; }
+  button, input, select { font: inherit; letter-spacing: inherit; color: inherit; }
+  button { border: 0; background: none; padding: 0; cursor: pointer; }
+  button:disabled { opacity: .35; cursor: default; }
+  button:active:not(:disabled) { opacity: .72; }
+  a { color: inherit; }
+  svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+  :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .small { font-size: 14px; letter-spacing: 0; }
+  .note { font-size: 13px; letter-spacing: 0; color: var(--muted); }
+  .eyebrow { font-size: 11px; font-weight: 500; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); }
+  .grow { flex: 1; min-width: 0; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+  /* ---- the page around it: a header, then one column */
+  .top { border-bottom: 1px solid var(--line); }
+  .top > div { max-width: 1280px; margin: 0 auto; padding: 0 32px; height: 60px; display: flex; align-items: stretch; gap: 32px; }
+  .top a { display: flex; align-items: center; text-decoration: none; white-space: nowrap; }
+  .brand { font-size: 20px; font-weight: 540; letter-spacing: -.5px; }
+  nav { display: flex; gap: 24px; }
+  nav a { position: relative; color: var(--muted); font-size: 15px; font-weight: 440; }
+  nav a:hover, nav a[aria-current] { color: var(--ink); }
+  nav a[aria-current]::after { content: ""; position: absolute; inset: auto 0 -1px; height: 2px; background: var(--accent-text); }
+  main { padding: 40px 32px 64px; }
+  main > div { max-width: 1216px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+  main > div.narrow > * { width: 100%; max-width: 680px; }
+  @media (max-width: 700px) {
+    .top > div { padding: 0 20px; height: 54px; gap: 20px; }
+    nav { gap: 16px; }
+    nav a { font-size: 14px; letter-spacing: -.2px; }
+    main { padding: 28px 20px 48px; }
+  }
+  @media (max-width: 350px) { .brand { display: none !important; } }
+
+  /* ---- controls */
+  .pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 16px; border-radius: 99px; font-size: 14px; font-weight: 480; white-space: nowrap; background: var(--wash); color: var(--on-wash); text-decoration: none; }
+  .pill:hover:not(:disabled) { background: var(--wash-hover); }
+  .pill.primary { background: var(--accent); color: #fff; }
+  .pill.primary:hover:not(:disabled) { background: var(--accent-lit); }
+  .pill.quiet { background: var(--fill); color: var(--ink); }
+  .pill.quiet:hover:not(:disabled) { background: var(--line); }
+  .pill.danger { background: var(--danger-wash); color: var(--danger); }
+  .pill.danger:hover:not(:disabled) { background: var(--danger-hover); }
+  .pill.big { height: 44px; padding: 0 20px; font-size: 16px; }
+  .chip { height: 32px; padding: 0 14px; border-radius: 99px; font-size: 14px; border: 1px solid var(--rule); white-space: nowrap; flex: none; }
+  .chip:hover { background: var(--hover); }
+  .chip[aria-pressed=true] { background: var(--ink); border-color: var(--ink); color: var(--canvas); font-weight: 480; }
+  .chip span { opacity: .6; margin-left: 4px; }
+  .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -20px; padding: 3px 20px; }
+  .link { color: var(--accent-text); font-size: 14px; font-weight: 480; text-decoration: underline; text-underline-offset: 2px; }
+  .link:hover { color: var(--ink); }
+  .field { position: relative; flex: 1 1 240px; min-width: 0; }
+  .field svg { position: absolute; left: 14px; top: 13px; width: 18px; height: 18px; pointer-events: none; }
+  .field input { width: 100%; height: 44px; padding: 0 44px 0 42px; border: 1px solid var(--rule); border-radius: 6px; background: transparent; font-size: 16px; font-weight: 400; appearance: none; }
+  .field input::placeholder { color: var(--muted); opacity: 1; }
+  .field input:hover { border-color: var(--muted); }
+  .field input:focus { outline: 0; border-color: var(--accent-text); box-shadow: inset 0 0 0 .5px var(--accent-text); }
+  .field input::-webkit-search-cancel-button { display: none; }
+  .field button { position: absolute; right: 6px; top: 6px; width: 32px; height: 32px; display: grid; place-items: center; color: var(--muted); border-radius: 99px; }
+  .field button svg { position: static; width: 16px; height: 16px; }
+  .select { position: relative; display: inline-flex; }
+  .select select { appearance: none; height: 44px; padding: 0 36px 0 16px; border: 1px solid var(--rule); border-radius: 99px; background: var(--canvas); font-size: 14px; max-width: 220px; text-overflow: ellipsis; cursor: pointer; }
+  .select svg { position: absolute; right: 12px; top: 14px; width: 16px; height: 16px; pointer-events: none; }
+  .switch { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; }
+  .switch input { appearance: none; margin: 0; width: 44px; height: 26px; border-radius: 99px; background: var(--rule); position: relative; cursor: pointer; transition: background .18s; }
+  .switch input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / .2); transition: transform .18s; }
+  .switch input:checked { background: var(--accent); }
+  .switch input:checked::after { transform: translateX(18px); }
+  .track { height: 3px; border-radius: 9px; background: var(--line); overflow: hidden; }
+  .track i { display: block; height: 100%; min-width: 6px; border-radius: 9px; background: var(--accent); transition: width .4s; }
+  .notice { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; min-height: 44px; background: var(--fill); border-radius: 6px; font-size: 14px; letter-spacing: 0; color: var(--muted); }
+  .hint { text-align: center; padding: 48px 20px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .hint h2 { font-size: 18px; font-weight: 540; }
+  .hint p { max-width: 420px; }
+  .hint .pill { margin-top: 8px; }
+  .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+
+  /* ---- covers */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 28px 20px; }
+  @media (max-width: 700px) { .grid { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 22px 14px; } }
+  .tile { position: relative; min-width: 0; }
+  .tile .open { display: block; width: 100%; text-align: left; border-radius: 8px; }
+  .cover { position: relative; display: block; aspect-ratio: 2 / 3; border-radius: 8px; overflow: hidden; transition: transform .16s ease-out, box-shadow .16s ease-out; }
+  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .cover::after { content: ""; position: absolute; inset: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
+  .cover b { position: absolute; inset: auto 9% 8%; font-size: 15px; font-weight: 540; line-height: 1.2; letter-spacing: -.2px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; overflow-wrap: anywhere; }
+  .open:hover .cover { transform: translateY(-2px); box-shadow: 0 10px 20px rgb(0 0 0 / .18); }
+  .tile h3 { margin-top: 8px; font-size: 13px; font-weight: 540; line-height: 1.35; letter-spacing: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  .tile .under { margin-top: 2px; font-size: 12px; letter-spacing: 0; color: var(--muted); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .under.bad { color: var(--danger); }
+  .tile .track { margin-top: 6px; }
+  .tile .add { position: absolute; right: 6px; top: 6px; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / .28); }
+  .tile .add::before { content: ""; position: absolute; inset: -4px; }
+  .tile .add:hover:not(.done) { background: var(--accent-lit); }
+  .tile .add.done { background: #fff; color: #087a48; }
+  .tile .add svg { stroke-width: 2.2; }
+
+  /* ---- extensions */
+  .list > div { display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .icon { width: 36px; height: 36px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font-size: 12px; font-weight: 540; letter-spacing: 0; position: relative; flex: none; }
+  .icon img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .name { font-weight: 540; overflow-wrap: anywhere; }
+
+  /* ---- one title */
+  dialog { border: 0; padding: 0; color: inherit; background: var(--card); width: min(680px, calc(100vw - 40px)); max-height: min(760px, calc(100dvh - 60px)); border-radius: 12px; box-shadow: 0 24px 80px rgb(0 0 0 / .3), 0 0 0 1px var(--line); overflow: auto; overscroll-behavior: contain; }
+  dialog::backdrop { background: rgb(0 0 0 / .28); }
+  .sheet { padding: 28px; display: grid; grid-template-columns: 180px 1fr; gap: 24px; align-items: start; }
+  .sheet .close { position: absolute; right: 14px; top: 14px; width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--fill); z-index: 1; }
+  .sheet .close:hover { background: var(--line); }
+  .sheet h2 { font-size: 24px; font-weight: 540; letter-spacing: -.5px; line-height: 1.2; padding-right: 40px; overflow-wrap: anywhere; }
+  .sheet .body { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .sheet .summary { white-space: pre-line; overflow-wrap: anywhere; }
+  .sheet .summary.short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tags span { font-size: 12px; letter-spacing: 0; height: 26px; line-height: 24px; padding: 0 10px; border: 1px solid var(--rule); border-radius: 99px; }
+  @media (max-width: 600px) {
+    dialog { width: calc(100vw - 32px); max-height: calc(100dvh - 48px); }
+    .sheet { grid-template-columns: 96px 1fr; padding: 20px; gap: 16px; }
+    .sheet .body { display: contents; }
+    .sheet .head { align-self: center; }
+    .sheet .body > :not(.head) { grid-column: 1 / -1; }
+    .sheet h2 { font-size: 20px; }
+  }
+
+  #toasts:not(:popover-open) { display: none !important; }
+  #toasts { position: fixed; inset: auto auto 28px 50%; margin: 0; padding: 0; border: 0; background: none; overflow: visible; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; align-items: center; width: max-content; max-width: calc(100vw - 32px); }
+  .toast { display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 8px 18px; border-radius: 22px; background: var(--ink); color: var(--canvas); font-size: 14px; font-weight: 440; letter-spacing: 0; box-shadow: 0 8px 30px rgb(0 0 0 / .24); }
+  .toast button { font-weight: 540; text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; } .spin { animation-duration: 2.4s; } .open:hover .cover { transform: none; } }
 </style>
 </head>
 <body>
-<main>
-  <h1 id="title"></h1>
-  <p class="soft">What you add here is saved on your server and shows up in Shelf.</p>
+<header class="top"><div><a class="brand" href="#">Shelf</a><nav id="nav" aria-label="Sections" hidden></nav></div></header>
+<main><div id="page"></div></main>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<div id="toasts" role="status" popover="manual"></div>
 
-  <h2>Find something new</h2>
-  <form id="search">
-    <input type="search" id="q" placeholder="Title" aria-label="Title" required>
-    <button>Search</button>
-    <label class="soft"><input type="checkbox" id="all"> Every source (slower)</label>
-  </form>
-  <p class="soft" id="found" role="status"></p>
-  <ul id="results"></ul>
-
-  <h2>Followed</h2>
-  <div class="bar">
-    <span class="soft" id="count"></span>
-    <button id="sync">Check for new chapters</button>
-  </div>
-  <p class="soft" id="synced" role="status"></p>
-  <ul id="library"></ul>
-
-  <section id="extensions" hidden>
-    <h2>Sources</h2>
-    <p class="soft">Manga is found through extensions, and a new server has none. Install one for a site you use.</p>
-    <div class="bar">
-      <input type="search" id="filter" placeholder="Filter by name or language" aria-label="Filter sources">
-      <button id="reread">Refresh the list</button>
-    </div>
-    <p class="soft" id="shown" role="status"></p>
-    <ul id="sources"></ul>
-  </section>
-</main>
 <script nonce="{{nonce}}">
 const kind = "{{kind}}";
-const $ = (id) => document.getElementById(id);
+const manga = kind === "manga";
+const words = manga
+  ? { title: "Manga", other: "light novels", path: "/manga", mount: "../manga/", otherMount: "../discover/" }
+  : { title: "Light novels", other: "manga", path: "/discover", mount: "../discover/", otherMount: "../manga/" };
+
+// ---- small tools
+
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-$("title").textContent = kind === "manga" ? "Manga" : "Light novels";
+const $ = (id) => document.getElementById(id);
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+
+// Titles and descriptions come from other people's websites, so text
+// only ever goes in as text, never as HTML.
+function h(tag, props = {}, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value == null || value === false) continue;
+    if (key === "class") el.className = value;
+    else if (key.startsWith("on")) el[key] = value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  el.append(...children.flat().filter((c) => c != null && c !== false));
+  return el;
+}
+
+const ICONS = {
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Z M20 20l-4-4",
+  close: "M6 6l12 12 M18 6 6 18",
+  plus: "M12 5v14 M5 12h14",
+  check: "M5 12.5l4.5 4.5L19 7.5",
+  retry: "M20 11a8 8 0 1 0-2.3 6.3 M20 5v6h-6",
+  down: "M7 10l5 5 5-5",
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+const spinner = () => h("span", { class: "spin", "aria-hidden": "true" });
 
 async function api(path, body) {
-  const res = await fetch(path, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-  });
+  let res;
+  try {
+    res = await fetch(path, body === undefined ? {} : {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Your server isn’t answering.");
+  }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `The server answered ${res.status}.`);
+  if (!res.ok) throw new Error(data.error || `Your server answered with an error (${res.status}).`);
   return data;
 }
 
-// Titles come from other people's websites, so they only ever go in as
-// text, never as HTML.
-function row({ image, icon, title, detail }, ...buttons) {
-  const li = document.createElement("li");
-  if (image) {
-    const img = document.createElement("img");
-    img.src = image; img.alt = ""; img.loading = "lazy"; img.referrerPolicy = "no-referrer";
-    if (icon) img.className = "icon";
-    img.onerror = () => { img.style.visibility = "hidden"; };
-    li.append(img);
-  }
-  const text = document.createElement("div");
-  const name = document.createElement("div");
-  name.textContent = title;
-  const under = document.createElement("div");
-  under.className = "soft";
-  under.textContent = detail ?? "";
-  text.append(name, under);
-  li.append(text, ...buttons);
-  li.say = (line) => { under.textContent = line; };
-  return li;
-}
-
-function button(label, act) {
-  const b = document.createElement("button");
-  b.type = "button"; b.textContent = label; b.onclick = () => act(b);
-  return b;
-}
-
-async function finished(id, each) {
+async function finished(id) {
   for (;;) {
     const job = await api(`jobs/${id}`);
-    each?.(job);
     if (job.state === "error") throw new Error(job.error || "It did not work.");
     if (job.state === "done") return job;
-    await wait(2000);
+    await wait(900);
   }
 }
 
-const count = (n, word) => `${n || "No"} ${word}${n === 1 ? "" : "s"}`;
+function toast(text, label, act) {
+  const el = h("div", { class: "toast" }, h("span", {}, text));
+  if (label) el.append(h("button", { type: "button", onclick: () => { el.remove(); act(); } }, label));
+  $("toasts").append(el);
+  // Shown afresh each time, to come out above an open sheet.
+  $("toasts").togglePopover(false);
+  $("toasts").togglePopover(true);
+  while ($("toasts").children.length > 3) $("toasts").firstChild.remove();
+  setTimeout(() => el.remove(), label ? 12000 : 6000);
+}
 
-// ---- search
-
-let searching = 0;
-$("search").onsubmit = async (event) => {
-  event.preventDefault();
-  const mine = ++searching;
-  const q = $("q").value.trim();
-  if (!q) return;
-  $("results").replaceChildren();
-  $("found").textContent = "Searching…";
-  try {
-    const { jobId } = await api("search", { q, all: $("all").checked });
-    for (const rows = new Map(); ; await wait(1000)) {
-      const job = await api(`search/${jobId}`);
-      if (mine !== searching) return;
-      for (const r of job.results) if (!rows.has(r.ref)) rows.set(r.ref, result(r));
-      $("results").replaceChildren(...job.results.map((r) => rows.get(r.ref)));
-      const missed = job.failed ? `, ${job.failed} did not answer` : "";
-      $("found").textContent = job.state === "running"
-        ? `Searched ${job.searched} of ${job.total}…`
-        : job.error || `${count(job.results.length, "result")} from ${count(job.total, "source")}${missed}.`;
-      if (job.state !== "running") return;
-    }
-  } catch (e) {
-    if (mine === searching) $("found").textContent = e.message;
-  }
+/// A saved setting. Private windows can refuse, which costs only the
+/// memory of it.
+const saved = {
+  get(key) { try { return localStorage.getItem(`shelf.${key}`); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(`shelf.${key}`, value); } catch { /* not kept */ } },
 };
 
-function result(r) {
-  const li = row({ image: r.cover, title: r.name, detail: r.source }, button("Add", async (b) => {
-    b.disabled = true;
-    try {
-      const { jobId } = await api("follow", { ref: r.ref, title: r.name });
-      loadLibrary();
-      const job = await finished(jobId, (j) => li.say(j.log.at(-1) || "Starting…"));
-      li.say(job.partial ? "Added. The rest comes with the next check."
-        : job.files.length ? "Added. It is on your shelf." : "Followed. There was nothing new to fetch.");
-      b.textContent = "Added";
-    } catch (e) {
-      li.say(e.message);
-      b.disabled = false;
-      b.textContent = "Try again";
-    }
-    loadLibrary();
-  }));
-  return li;
+/// The server writes picture addresses for the phone, on the address the
+/// phone uses. This page may have been opened at another one, where the
+/// browser has no login for that, so ask for them beside the page.
+function local(url) {
+  if (!url) return null;
+  try {
+    const at = new URL(url, location.href);
+    const own = at.pathname.match(/^\/(?:manga|discover)\/(cover|asset)$/);
+    return own ? own[1] + at.search : at.href;
+  } catch { return null; }
 }
 
-// ---- followed
+const TINTS = [
+  ["#DCE4E1", "#2F4A43"], ["#E6DFD4", "#54422E"], ["#E1DDEA", "#3F3558"], ["#EADBD8", "#6A3530"],
+  ["#DCE2EB", "#2E425E"], ["#E7E4D2", "#4F4927"], ["#E9DCE4", "#5C2E4A"], ["#D9E5DA", "#2E4D33"],
+];
+function tint(el, text) {
+  let hash = 2166136261;
+  for (const byte of new TextEncoder().encode(text.toLowerCase())) hash = Math.imul(hash ^ byte, 16777619) >>> 0;
+  [el.style.background, el.style.color] = TINTS[hash % TINTS.length];
+  return el;
+}
+
+/// The picture over a drawn stand-in, which shows until it loads and
+/// stays when it can't.
+function picture(url) {
+  const src = local(url);
+  if (!src) return null;
+  const img = h("img", { alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer", src });
+  img.onerror = () => img.remove();
+  return img;
+}
+const cover = (title, url) => tint(h("span", { class: "cover" }, h("b", { "aria-hidden": "true" }, title), picture(url)), title);
+
+function searchField({ value, placeholder, oninput, onclear }) {
+  const input = h("input", { type: "search", placeholder, "aria-label": placeholder, autocomplete: "off", autocapitalize: "none", spellcheck: "false", enterkeyhint: "search" });
+  input.value = value;
+  const clear = h("button", { type: "button", "aria-label": "Clear search", onclick: () => { input.value = ""; show(); onclear(); input.focus(); } }, icon("close"));
+  const show = () => { clear.hidden = !input.value; };
+  input.oninput = () => { show(); oninput?.(input.value); };
+  input.onkeydown = (e) => { if (e.key === "Escape" && input.value) { e.preventDefault(); clear.click(); } };
+  show();
+  return { el: h("div", { class: "field" }, icon("search"), input, clear), input };
+}
+
+const pill = (label, act, look = "") => h("button", { type: "button", class: `pill ${look}`, onclick: act }, label);
+
+// ---- what is on the server, and what it is doing
+
+let items = null;          // what is followed; null until it is known
+let libraryError = null;
+let jobs = new Map();      // ref -> its latest follow
+let sync = null;
+let polling = false;
+const seen = new Set();    // jobs whose end has been announced
 
 async function loadLibrary() {
   try {
-    const { entries, titles = {} } = await api("library");
-    $("count").textContent = entries.length ? `${entries.length} followed.` : "Nothing yet.";
-    $("sync").hidden = !entries.length;
-    $("library").replaceChildren(...entries.map((ref) =>
-      row(titles[ref] ? { title: titles[ref], detail: ref } : { title: ref })));
+    items = (await api("library")).items;
+    libraryError = null;
   } catch (e) {
-    $("count").textContent = e.message;
+    libraryError = e.message;
+  }
+  drawLibrary();
+  refreshTiles();
+}
+
+/// One loop for every fetch under way, however it was started: reload
+/// the page and it picks up where they are.
+async function watchJobs() {
+  if (polling) return;
+  polling = true;
+  try {
+    for (let first = true, misses = 0; ; first = false) {
+      let list;
+      try {
+        list = (await api("jobs")).jobs;
+        misses = 0;
+      } catch (e) {
+        if (++misses > 5) { toast(e.message); return; }
+        await wait(3000);
+        continue;
+      }
+      const latest = new Map();
+      for (const job of list) if (job.type === "follow" && !latest.has(job.ref)) latest.set(job.ref, job);
+      // Jobs live in the server's memory: one that is gone went with a
+      // restart, and would otherwise just stop being mentioned.
+      for (const [ref, job] of jobs) {
+        if (job.state === "running" && job.jobId && !latest.has(ref)) {
+          latest.set(ref, { ...job, state: "error", error: "your server restarted" });
+        } else if (job.state === "error" && !latest.has(ref)) {
+          latest.set(ref, job);
+        } else if (job.state === "running" && !job.jobId) {
+          latest.set(ref, job);   // asked for a moment ago
+        }
+      }
+      jobs = latest;
+      sync = list.find((j) => j.type === "sync") ?? null;
+
+      let ended = false;
+      for (const job of list) {
+        if (job.state === "running" || seen.has(job.jobId)) continue;
+        seen.add(job.jobId);
+        if (first && !mine.has(job.jobId)) continue;   // before this page was open
+        ended = true;
+        announce(job);
+      }
+      if (ended) loadLibrary();
+      refreshTiles();
+      drawSync();
+      if (!list.some((j) => j.state === "running")) return;
+      await wait(1500);
+    }
+  } finally {
+    polling = false;
+  }
+}
+const mine = new Set();    // jobs started from this page
+
+function announce(job) {
+  const name = job.title || "It";
+  if (job.type === "sync") {
+    if (job.state === "error") toast(`The check didn’t finish: ${job.error}`);
+    else if (job.fetched) toast(`${plural(job.fetched, manga ? "new chapter" : "updated book")} on your shelf.`);
+    else toast(job.partial ? "Some of them couldn’t be checked. Try again later." : "You’re up to date.");
+    return;
+  }
+  if (job.state === "error") toast(`${name} couldn’t be added: ${job.error}`, "Try again", () => add({ ref: job.ref, name }));
+  else if (job.warning?.startsWith("Stopped")) return;
+  else if (job.partial && !job.fetched) toast(`${name} is added, but no chapters have arrived yet. The next check tries again.`);
+  else if (job.partial) toast(`${name} is on your shelf. The rest comes with the next check.`);
+  else if (job.fetched) toast(`${name} is on your shelf.`);
+  else toast(`${name} is up to date.`);
+}
+
+const isFollowed = (ref) => Boolean(items?.some((i) => i.ref === ref));
+const isRunning = (ref) => jobs.get(ref)?.state === "running";
+
+async function add({ ref, name }) {
+  if (isRunning(ref)) return;
+  jobs.set(ref, { ref, state: "running", title: name, done: null, total: null });
+  refreshTiles();
+  try {
+    const job = await api("follow", { ref, title: name });
+    mine.add(job.jobId);
+    jobs.set(ref, job);
+    watchJobs();
+  } catch (e) {
+    jobs.set(ref, { ref, state: "error", error: e.message, title: name });
+    refreshTiles();
   }
 }
 
-$("sync").onclick = async () => {
+async function stopFollowing(ref, name) {
   try {
-    await api("sync", {});
-    $("synced").textContent = "Checking. New chapters appear in Shelf as they arrive.";
+    await api("unfollow", { ref });
+    items = items?.filter((i) => i.ref !== ref) ?? null;
+    jobs.delete(ref);
+    toast(`Stopped following ${name}. What you have stays.`, "Undo", () => add({ ref, name }));
+    drawLibrary();
+    refreshTiles();
+    return true;
   } catch (e) {
-    $("synced").textContent = e.message;
+    toast(e.message);
+    return false;
   }
-};
+}
+
+function progressText(job) {
+  if (job.total) return `Fetching ${Math.min(job.done + 1, job.total)} of ${job.total.toLocaleString()}`;
+  return "Starting…";
+}
+
+// ---- a cover, wherever it is
+
+const tiles = new Set();
+
+/// `item` is a search result or something followed.
+function tile(item, line) {
+  const name = item.name ?? item.title;
+  const under = h("span", { class: "under" });
+  const bar = h("i");
+  const track = h("div", { class: "track", hidden: true }, bar);
+  const act = h("button", { type: "button", class: "add" });
+  const el = h("article", { class: "tile" },
+    h("button", { type: "button", class: "open", title: name, onclick: () => openSheet(item) },
+      cover(name, item.cover), h("h3", {}, name), under),
+    track, act);
+
+  let was = null;
+  el.refresh = () => {
+    const job = jobs.get(item.ref);
+    const running = job?.state === "running";
+    const failed = job?.state === "error" && !running;
+    const state = running ? "running" : failed ? "failed" : isFollowed(item.ref) ? "followed" : "new";
+
+    under.textContent = running ? progressText(job) : failed ? `Didn’t work: ${job.error}` : line(item, state);
+    under.classList.toggle("bad", failed);
+    track.hidden = !(running && job.total);
+    if (running && job.total) bar.style.width = `${(job.done / job.total) * 100}%`;
+    // Everything on the shelf is followed; a tick on each says nothing.
+    act.hidden = item.held && !running && !failed;
+
+    if (state === was) return;
+    was = state;
+    act.className = `add${state === "followed" ? " done" : ""}`;
+    act.replaceChildren(running ? spinner() : icon({ failed: "retry", followed: "check", new: "plus" }[state]));
+    act.setAttribute("aria-label", { running: `Fetching ${name}`, failed: `Try ${name} again`, followed: `${name} is in your library`, new: `Add ${name}` }[state]);
+    act.onclick = () => (state === "new" || state === "failed" ? add({ ref: item.ref, name }) : openSheet(item));
+  };
+  el.refresh();
+  tiles.add(el);
+  return el;
+}
+
+function refreshTiles() {
+  for (const el of tiles) el.isConnected ? el.refresh() : tiles.delete(el);
+  sheetRefresh?.();
+}
+
+// ---- one title, before and after adding it
+
+let sheetRefresh = null;
+
+function openSheet(item) {
+  const dialog = $("sheet");
+  const name = item.name ?? item.title;
+  const heading = h("h2", { id: "sheet-title" }, name);
+  const facts = h("p", { class: "small muted" }, item.source ?? "");
+  const actions = h("div", { class: "row" });
+  const status = h("div", { role: "status" });
+  const about = h("div", { class: "body-about" }, h("p", { class: "small muted row" }, spinner(), `Reading from ${item.source ?? "its site"}…`));
+  const art = cover(name, item.cover);
+
+  dialog.replaceChildren(h("div", { class: "sheet" },
+    h("button", { type: "button", class: "close", "aria-label": "Close", onclick: () => dialog.close() }, icon("close")),
+    art,
+    h("div", { class: "body" }, h("div", { class: "head" }, heading, facts), actions, status, about)));
+
+  let shown = null;
+  let confirming = false;
+  sheetRefresh = () => {
+    const job = jobs.get(item.ref);
+    const running = job?.state === "running";
+    const followed = isFollowed(item.ref);
+    const state = `${running} ${followed} ${confirming}`;
+    if (state !== shown) {
+      shown = state;
+      const stop = async () => {
+        if (await stopFollowing(item.ref, name)) { confirming = false; dialog.close(); }
+      };
+      actions.replaceChildren(...(confirming ? [
+        h("p", { class: "small", style: "width:100%" }, "Stop following? New chapters won’t arrive. The ones you have stay."),
+        pill("Stop following", stop, "danger"),
+        pill("Keep it", () => { confirming = false; sheetRefresh(); }, "quiet"),
+      ] : running ? [
+        pill(followed ? "Stop following" : "Stop", () => { confirming = true; sheetRefresh(); }, "danger"),
+      ] : followed ? [
+        pill("Check for new chapters", () => add({ ref: item.ref, name })),
+        pill("Stop following", () => { confirming = true; sheetRefresh(); }, "danger"),
+      ] : [
+        pill("Add to library", () => add({ ref: item.ref, name }), "primary big"),
+      ]));
+    }
+    if (running) {
+      const bar = h("i");
+      bar.style.width = `${job.total ? (job.done / job.total) * 100 : 0}%`;
+      status.replaceChildren(h("p", { class: "small muted", style: "margin-bottom:6px" }, `${progressText(job)}. You can close this page; your server carries on.`), h("div", { class: "track" }, bar));
+    } else if (job?.state === "error") {
+      status.replaceChildren(h("div", { class: "notice" }, `Didn’t work: ${job.error}`));
+    } else {
+      status.replaceChildren();
+    }
+  };
+  sheetRefresh();
+  const refresh = sheetRefresh;
+  dialog.onclose = () => { if (sheetRefresh === refresh) sheetRefresh = null; };
+  // A click outside it closes it.
+  dialog.onclick = (e) => {
+    const box = dialog.getBoundingClientRect();
+    if (e.target === dialog && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom)) dialog.close();
+  };
+  if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
+
+  api(`details?ref=${encodeURIComponent(item.ref)}`).then((d) => {
+    if (sheetRefresh !== refresh) return;
+    facts.textContent = [d.author, d.source, d.status, d.chapters != null && plural(d.chapters, "chapter")].filter(Boolean).join(" · ");
+    if (!item.cover && d.cover) art.append(picture(d.cover));
+    const text = plain(d.summary);
+    const summary = h("p", { class: "small summary short" }, text);
+    const more = h("button", { type: "button", class: "link", hidden: true, onclick: () => { summary.classList.remove("short"); more.remove(); } }, "More");
+    about.replaceChildren(...[
+      d.chapters === 0 && h("div", { class: "notice", style: "margin-bottom:12px" }, `${d.source ?? "This source"} lists no chapters for this. Another source may have them.`),
+      text && summary, more,
+      d.genres?.length ? h("div", { class: "tags", style: "margin-top:14px" }, d.genres.slice(0, 12).map((g) => h("span", {}, g))) : null,
+    ].filter(Boolean));
+    more.hidden = summary.scrollHeight <= summary.clientHeight + 2;
+  }).catch((e) => {
+    if (sheetRefresh === refresh) about.replaceChildren(h("p", { class: "small muted" }, e.message));
+  });
+}
+
+/// Descriptions arrive with Markdown and scraps of HTML in them.
+const plain = (text) => String(text ?? "")
+  .replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+  .replace(/(\*\*|__)(.+?)\1/g, "$2")
+  .replace(/\n{3,}/g, "\n\n").trim();
+
+// ---- the main page: what you follow, or what a search found
+
+let search = null;   // the search on screen
+let sources = null;  // what there is to search, for the line under the box
+const home = {};
+
+function drawHome(q) {
+  const field = searchField({
+    value: q, placeholder: `Search ${manga ? "manga" : "light novels"}`,
+    onclear: () => go(""),
+  });
+  home.input = field.input;
+  home.scope = h("p", { class: "note" });
+  home.body = h("section", { style: "display:flex;flex-direction:column;gap:20px" });
+  $("page").replaceChildren(
+    h("h1", {}, words.title),
+    h("div", { style: "display:flex;flex-direction:column;gap:10px" },
+      h("form", { class: "row", style: "max-width:640px;flex-wrap:nowrap", onsubmit: (e) => {
+        e.preventDefault();
+        const text = field.input.value.trim();
+        if (!text) return;
+        field.input.blur();
+        if (text === search?.q) startSearch(text); else go(`q=${encodeURIComponent(text)}`);
+      } }, field.el, h("button", { class: "pill primary big" }, "Search")),
+      home.scope),
+    home.body);
+  drawScope();
+  if (!q) { search = null; home.body.dataset.shows = "library"; drawLibrary(); return; }
+  home.body.dataset.shows = "search";
+  if (search?.q === q && !search.stale) drawSearch(); else startSearch(q);
+}
+
+async function loadSources() {
+  try {
+    const { plugins, shortlist } = await api(`plugins${manga ? "" : "?lang=English"}`);
+    // 0 is Suwayomi's own folder of files, not somewhere to look.
+    const list = plugins.filter((p) => p.id !== "0");
+    const short = list.filter((p) => shortlist.includes(p.id));
+    sources = { list, short: short.length ? short : list };
+  } catch (e) {
+    sources = { list: [], short: [], error: e.message };
+  }
+  drawScope();
+  if (home.body?.dataset.shows === "library") drawLibrary();
+}
+
+function drawScope() {
+  if (!home.scope || !sources) return;
+  const names = [...new Set(sources.short.map((s) => s.name.replace(/ \([\w-]+\)$/, "")))];
+  home.scope.hidden = !names.length;
+  const list = names.length <= 4
+    ? names.join(", ").replace(/, ([^,]*)$/, " and $1")
+    : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+  home.scope.textContent = `Searches ${list}.`;
+}
+
+function drawLibrary() {
+  if (home.body?.dataset.shows !== "library" || !home.body.isConnected) return;
+  if (sources?.error || (libraryError && !items)) {
+    return home.body.replaceChildren(h("div", { class: "notice" }, h("span", { class: "grow" }, sources?.error || libraryError),
+      pill("Try again", () => { loadSources(); loadLibrary(); })));
+  }
+  if (!items || !sources) return home.body.replaceChildren(h("p", { class: "small muted row" }, spinner(), "Looking at your library…"));
+
+  const parts = [];
+  if (manga && !sources.list.length) {
+    parts.push(h("div", { class: "hint" }, h("h2", {}, "Start with an extension"),
+      h("p", { class: "small muted" }, "An extension lets your server search one manga site. Install one for a site you use, then search for a title here."),
+      pill("Choose an extension", () => go("extensions"), "primary big")));
+  } else if (!items.length) {
+    parts.push(h("div", { class: "hint" }, h("h2", {}, "Nothing here yet"),
+      h("p", { class: "small muted" }, "Search for a title and add it. It shows up in Shelf, and new chapters follow by themselves.")));
+  }
+  if (items.length) {
+    home.sync = h("span", { class: "row" });
+    parts.push(
+      h("div", { class: "row", style: "min-height:36px" }, h("h2", { class: "eyebrow grow" }, `Following · ${items.length}`), home.sync),
+      h("div", { class: "grid" }, items.map((i) => tile({ ...i, held: true }, (it) =>
+        it.chapters ? plural(it.chapters, "chapter") : it.chapters === 0 ? "No chapters yet" : it.source ?? ""))));
+  }
+  home.body.replaceChildren(...parts);
+  drawSync();
+}
+
+function drawSync() {
+  if (!home.sync?.isConnected) return;
+  const running = sync?.state === "running";
+  if (running) {
+    home.sync.replaceChildren(spinner(), h("span", { class: "small muted" }, sync.title ? `Checking ${sync.title}` : "Checking for new chapters"));
+  } else if (!home.sync.querySelector("button")) {
+    home.sync.replaceChildren(pill("Check for new chapters", async (e) => {
+      e.target.disabled = true;
+      try {
+        mine.add((await api("sync", {})).jobId);
+        watchJobs();
+      } catch (err) {
+        toast(err.message);
+        e.target.disabled = false;
+      }
+    }));
+  }
+}
+
+// ---- searching
+
+const language = (navigator.language || "en").split("-")[0];
+const GOOD = 0.65;   // every word typed is in the title
+
+async function startSearch(q) {
+  const s = search = { q, results: new Map(), order: [], sources: new Map(), available: 0, state: "running", error: null, only: null, loose: false, touched: false };
+  drawSearch();
+  await run(s, {});
+}
+
+/// Ask, and add what comes back to what is already there. Used for the
+/// search itself, for asking again those that failed, and for widening.
+async function run(s, how) {
+  s.state = "running";
+  s.error = null;
+  try {
+    const { jobId } = await api("search", { q: s.q, limit: 20, ...(manga && { lang: language }), ...how });
+    for (;;) {
+      const job = await api(`search/${jobId}`);
+      if (s !== search) return;
+      s.available = Math.max(s.available, job.available ?? 0);
+      for (const source of job.sources ?? []) s.sources.set(source.id, source);
+      for (const r of job.results) {
+        if (!s.results.has(r.ref)) s.order.push(r.ref);
+        s.results.set(r.ref, r);
+      }
+      s.state = job.state;
+      s.error = job.error;
+      // Best first, unless someone is already reaching for a cover: a
+      // tile that moves under a finger adds the wrong series.
+      if (!s.touched) {
+        const place = new Map([...s.sources.keys()].map((id, i) => [id, i]));
+        const by = (ref) => s.results.get(ref);
+        s.order.sort((a, b) => by(b).score - by(a).score || place.get(by(a).plugin) - place.get(by(b).plugin));
+      }
+      drawSearch();
+      if (job.state !== "running") return;
+      await wait(700);
+    }
+  } catch (e) {
+    if (s !== search) return;
+    s.state = "error";
+    s.error = e.message;
+    drawSearch();
+  }
+}
+
+/// Titles that share only a word or two with the search. Kept back
+/// where the same source also had a real match; a source with nothing
+/// closer may know the series by another name.
+function isLoose(s, r) {
+  if (r.score >= GOOD) return false;
+  return [...s.results.values()].some((x) => x.plugin === r.plugin && x.score >= GOOD);
+}
+
+function drawSearch() {
+  const s = search;
+  if (!s || home.body?.dataset.shows !== "search" || !home.body.isConnected) return;
+  const all = s.order.map((ref) => s.results.get(ref));
+  const inSource = s.only ? all.filter((r) => r.plugin === s.only) : all;
+  const close = inSource.filter((r) => !isLoose(s, r));
+  const visible = s.loose ? inSource : close;
+  const asked = [...s.sources.values()];
+  const running = s.state === "running";
+
+  // Kept between draws, so a cover does not load again and the keyboard
+  // stays where it is.
+  if (s.view?.root !== home.body.firstChild) {
+    s.view = { tiles: new Map(), chips: h("div", { class: "chips" }), top: h("div", { role: "status" }), fails: h("div"),
+      grid: h("div", { class: "grid" }), foot: h("div", { class: "row", style: "justify-content:center" }) };
+    s.view.root = s.view.chips;
+    s.view.grid.onpointerdown = s.view.grid.onpointermove = s.view.grid.onfocusin = () => { s.touched = true; };
+    s.view.key = {};
+    home.body.replaceChildren(s.view.chips, s.view.fails, s.view.top, s.view.grid, s.view.foot);
+  }
+  const { view } = s;
+  const once = (part, key, make) => {
+    if (view.key[part] === key) return;
+    view.key[part] = key;
+    view[part].replaceChildren(...make().filter(Boolean));
+  };
+
+  const counts = new Map();
+  const counted = s.loose ? all : all.filter((r) => !isLoose(s, r));
+  for (const r of counted) counts.set(r.plugin, (counts.get(r.plugin) ?? 0) + 1);
+  const chip = (label, id, n) => h("button", { type: "button", class: "chip", "aria-pressed": String(s.only === id), onclick: () => { s.only = id; drawSearch(); } }, label, h("span", {}, String(n)));
+  view.chips.hidden = counts.size < 2;
+  once("chips", JSON.stringify([[...counts], s.only]), () => [
+    chip("All", null, counted.length),
+    ...[...counts].map(([id, n]) => chip(s.sources.get(id)?.name ?? id, id, n)),
+  ]);
+
+  const done = asked.filter((x) => x.state === "done" || x.state === "failed").length;
+  const waiting = asked.filter((x) => x.state === "running").map((x) => x.name);
+  once("top", JSON.stringify([running, done, asked.length, waiting, visible.length, s.error]), () => {
+    if (running) {
+      const bar = h("i");
+      bar.style.width = `${asked.length ? (done / asked.length) * 100 : 0}%`;
+      return [h("p", { class: "note", style: "margin-bottom:8px" },
+        !asked.length ? "Searching…" : waiting.length && waiting.length <= 2 ? `Waiting for ${waiting.join(" and ")}…` : `Searched ${done} of ${asked.length} sources…`), h("div", { class: "track" }, bar)];
+    }
+    if (s.error) return [h("div", { class: "notice" }, h("span", { class: "grow" }, s.error), manga && sources && !sources.error && !sources.list.length
+      ? pill("Choose an extension", () => go("extensions")) : pill("Try again", () => startSearch(s.q)))];
+    return [visible.length ? h("h2", { class: "eyebrow" }, `${visible.length} found`) : null];
+  });
+
+  const failed = asked.filter((x) => x.state === "failed");
+  once("fails", running ? "" : JSON.stringify(failed), () => {
+    if (running || !failed.length) return [];
+    const text = failed.length === 1
+      ? `${failed[0].name} didn’t answer: ${failed[0].error}.`
+      : failed.length <= 3 ? `${failed.map((f) => f.name).join(", ").replace(/, ([^,]*)$/, " and $1")} didn’t answer.`
+      : `${failed.length} of ${asked.length} sources didn’t answer. That is normal for a wide search.`;
+    return [h("div", { class: "notice" }, h("span", { class: "grow" }, text), pill("Try again", () => run(s, { plugins: failed.map((f) => f.id) })))];
+  });
+  view.fails.hidden = !view.fails.firstChild;
+
+  const els = visible.map((r) => {
+    if (!view.tiles.has(r.ref)) view.tiles.set(r.ref, tile(r, (it, state) => (state === "followed" ? "In your library" : it.source)));
+    return view.tiles.get(r.ref);
+  });
+  if (els.length !== view.grid.children.length || els.some((el, i) => view.grid.children[i] !== el)) {
+    const focused = document.activeElement;
+    view.grid.replaceChildren(...els);
+    for (const el of els) { tiles.add(el); el.refresh(); }
+    if (view.grid.contains(focused)) focused.focus();
+  }
+
+  const looser = inSource.length - close.length;
+  const wider = !running && s.available > asked.length;
+  const nothing = !running && !s.error && !all.length;
+  once("foot", JSON.stringify([looser, s.loose, wider, nothing, running, siblings.other]), () => {
+    const more = !running && looser > 0 && !s.loose
+      && pill(`Show ${plural(looser, "looser match").replace("matchs", "matches")}`, () => { s.loose = true; drawSearch(); }, "quiet");
+    const wide = wider && pill(`Search all ${s.available} sources`, () => run(s, { all: true }), nothing ? "primary big" : "quiet");
+    const other = !running && siblings.other
+      && h("a", { class: "pill quiet", href: `${words.otherMount}#q=${encodeURIComponent(s.q)}` }, `Look in ${words.other}`);
+    if (!nothing) return [more, wide, other];
+    const none = failed.length && failed.length === asked.length;
+    return [h("div", { class: "hint" }, h("h2", {}, none ? "No source answered" : "Nothing found"),
+      h("p", { class: "small muted" }, none ? "They may be busy or down. Try again in a minute."
+        : `No source has “${s.q}”. Try fewer words, or the title in its original language.`
+          + (wider && !manga ? " Searching every source takes a few minutes." : "")),
+      wide, other, manga && pill("Add an extension", () => go("extensions"), "quiet"))];
+  });
+}
 
 // ---- extensions, which only manga has
 
-let all = [];
-function showExtensions() {
-  const needle = $("filter").value.trim().toLowerCase();
-  const match = all.filter((x) => needle
-    ? x.name.toLowerCase().includes(needle) || x.language.toLowerCase() === needle
-    : x.isInstalled);
-  const some = match.slice(0, 60);
-  $("shown").textContent = !all.length ? "No extensions to show. Refresh the list."
-    : needle ? (match.length > some.length ? `${match.length} match; showing ${some.length}.` : `${match.length} match.`)
-    : `${match.length} installed. Type a name to find one of ${all.length}.`;
-  $("sources").replaceChildren(...some.map((x) => {
-    const act = (label, action) => button(label, async (b) => {
-      b.disabled = true;
-      li.say("Working…");
-      try {
-        const { jobId } = await api(`extensions/${encodeURIComponent(x.pkgName)}`, { action });
-        await finished(jobId);
-        await loadExtensions();
-      } catch (e) {
-        li.say(e.message);
-        b.disabled = false;
-      }
-    });
-    const buttons = !x.isInstalled ? [act("Install", "install")]
-      : [...(x.hasUpdate ? [act("Update", "update")] : []), act("Remove", "uninstall")];
-    const li = row({ image: x.icon, icon: true, title: x.name, detail: [x.language, x.version].filter(Boolean).join(" · ") }, ...buttons);
-    return li;
-  }));
+const ext = { all: null, error: null, query: "", shown: 40, working: new Map(), refreshing: false };
+const speak = (() => {
+  const names = new Intl.DisplayNames([navigator.language || "en"], { type: "language" });
+  return (code) => {
+    if (!code || code === "all") return "Many languages";
+    try { return names.of(code) ?? code; } catch { return code; }
+  };
+})();
+const base = (code) => (code || "").toLowerCase().split("-")[0];
+
+function drawExtensions() {
+  const field = searchField({
+    value: ext.query, placeholder: "Search extensions",
+    oninput: (text) => { ext.query = text; ext.shown = 40; drawExtensionList(); },
+    onclear: () => { ext.query = ""; ext.shown = 40; drawExtensionList(); },
+  });
+  ext.select = h("select", { "aria-label": "Language", onchange: (e) => { ext.language = e.target.value; saved.set("language", ext.language); ext.shown = 40; drawExtensionList(); } });
+  const adult = h("input", { type: "checkbox", role: "switch", onchange: (e) => { saved.set("adult", e.target.checked ? "1" : ""); drawExtensionList(); } });
+  adult.checked = saved.get("adult") === "1";
+  ext.adultRow = h("label", { class: "switch", hidden: true }, adult, "Show 18+");
+  ext.body = h("section", { style: "display:flex;flex-direction:column;gap:28px" });
+  $("page").replaceChildren(h("h1", {}, "Extensions"),
+    h("p", { class: "small muted", style: "max-width:640px;margin-top:-12px" }, "Each one lets your server search one manga site. They are installed on your server, not on this device."),
+    h("div", { class: "row", style: "gap:12px" }, field.el, h("span", { class: "select" }, ext.select, icon("down")), ext.adultRow),
+    ext.body);
+  drawExtensionList();
+  if (!ext.all) loadExtensions();
 }
 
-async function loadExtensions() {
+async function loadExtensions({ reread = false } = {}) {
+  ext.refreshing = reread;
+  ext.error = null;
+  drawExtensionList();
   try {
-    all = (await api("extensions")).extensions;
-    all.sort((a, b) => b.isInstalled - a.isInstalled || a.name.localeCompare(b.name));
-    showExtensions();
+    if (reread) await finished((await api("extensions", {})).jobId);
+    let list = (await api("extensions")).extensions;
+    // A new server has not read the list yet.
+    if (!list.length && !reread) {
+      ext.refreshing = true;
+      drawExtensionList();
+      await finished((await api("extensions", {})).jobId);
+      list = (await api("extensions")).extensions;
+    }
+    ext.all = list.sort((a, b) => a.name.localeCompare(b.name));
   } catch (e) {
-    $("shown").textContent = e.message;
+    ext.error = e.message;
   }
+  ext.refreshing = false;
+  drawExtensionList();
 }
 
-$("filter").oninput = showExtensions;
-$("reread").onclick = async () => {
-  $("shown").textContent = "Reading the repositories…";
+async function change(x, action) {
+  ext.working.set(x.pkgName, { install: "Installing", uninstall: "Removing", update: "Updating" }[action]);
+  drawExtensionList();
   try {
-    await finished((await api("extensions", {})).jobId);
-    await loadExtensions();
+    await finished((await api(`extensions/${encodeURIComponent(x.pkgName)}`, { action })).jobId);
+    // Read again rather than assumed: an install can fail half way.
+    ext.all = (await api("extensions")).extensions.sort((a, b) => a.name.localeCompare(b.name));
+    const now = ext.all.find((e) => e.pkgName === x.pkgName);
+    if (action === "install" && !now?.isInstalled) throw new Error("Your server didn’t keep it. Try again.");
+    // What was found before does not include it.
+    if (search) search.stale = true;
+    loadSources();
+    if (action === "install") {
+      const q = search?.q;
+      toast(`${x.name} is installed.`, q ? `Search it for “${q.length > 24 ? `${q.slice(0, 24)}…` : q}”` : "Search it", () => {
+        go(q ? `q=${encodeURIComponent(q)}` : "");
+        if (!q) setTimeout(() => home.input?.focus());
+      });
+    } else {
+      toast(`${x.name} is ${action === "update" ? "up to date" : "removed"}.`);
+    }
   } catch (e) {
-    $("shown").textContent = e.message;
+    toast(`${x.name}: ${e.message}`);
   }
-};
+  ext.working.delete(x.pkgName);
+  drawExtensionList();
+}
 
+function extensionRow(x) {
+  const working = ext.working.get(x.pkgName);
+  const initials = x.name.replace(/[^\p{L}\p{N} ]/gu, "").split(" ").filter(Boolean).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
+  return h("div", {},
+    tint(h("span", { class: "icon" }, initials, picture(x.icon)), x.name),
+    h("div", { class: "grow" }, h("div", { class: "name" }, x.name),
+      h("div", { class: "small muted" }, [speak(x.language), x.version, x.isNsfw && "18+", x.isObsolete && "no longer published"].filter(Boolean).join(" · "))),
+    working ? h("span", { class: "small muted row" }, spinner(), working)
+      : !x.isInstalled ? h("button", { type: "button", class: "pill", "aria-label": `Install ${x.name}`, onclick: () => change(x, "install") }, "Install")
+      : h("span", { class: "row", style: "flex-wrap:nowrap" },
+        x.hasUpdate && h("button", { type: "button", class: "pill primary", "aria-label": `Update ${x.name}`, onclick: () => change(x, "update") }, "Update"),
+        h("button", { type: "button", class: "pill quiet", "aria-label": `Remove ${x.name}`, onclick: () => change(x, "uninstall") }, "Remove")));
+}
+
+function drawExtensionList() {
+  if (!ext.body?.isConnected) return;
+  const again = h("div", {}, ext.refreshing
+    ? h("p", { class: "small muted row" }, spinner(), "Reading the list of extensions. This can take a minute.")
+    : pill("Check for updates", () => loadExtensions({ reread: true })));
+  const problem = ext.error && h("div", { class: "notice" }, h("span", { class: "grow" }, ext.error), pill("Try again", () => loadExtensions()));
+  if (!ext.all) {
+    ext.body.replaceChildren(problem || (ext.refreshing ? again : h("p", { class: "small muted row" }, spinner(), "Loading extensions…")));
+    return;
+  }
+
+  const adultOK = saved.get("adult") === "1";
+  ext.adultRow.hidden = !ext.all.some((x) => x.isNsfw);
+  const counts = new Map();
+  for (const x of ext.all) if (x.language !== "all" && !x.isInstalled) counts.set(base(x.language), (counts.get(base(x.language)) ?? 0) + 1);
+  ext.language ??= saved.get("language") ?? (counts.has(language) ? language : counts.has("en") ? "en" : "");
+  const options = [["", "All languages"], ...[...counts].sort((a, b) => b[1] - a[1]).map(([c]) => [c, speak(c)])];
+  ext.select.replaceChildren(...options.map(([value, label]) => h("option", { value }, label)));
+  ext.select.value = ext.language;
+  if (ext.select.selectedIndex < 0) { ext.language = ""; ext.select.value = ""; }
+
+  const needle = ext.query.trim().toLowerCase();
+  const named = ext.all.filter((x) => !needle || x.name.toLowerCase().includes(needle));
+  const installed = named.filter((x) => x.isInstalled);
+  const allowed = named.filter((x) => !x.isInstalled && (adultOK || !x.isNsfw));
+  // One for many languages is one for yours, after those only for it.
+  const available = allowed.filter((x) => !ext.language || base(x.language) === ext.language || x.language === "all")
+    .sort((a, b) => (a.language === "all") - (b.language === "all"));
+  const elsewhere = allowed.length - available.length;
+  const hiddenAdult = named.filter((x) => !x.isInstalled && x.isNsfw).length;
+
+  const parts = [problem];
+  if (!ext.all.length) {
+    parts.push(h("div", { class: "hint" }, h("h2", {}, "No extensions to show"),
+      h("p", { class: "small muted" }, "Your server has no list of extensions to read. Running shelf-manga’s installer again sets one up.")));
+  }
+  if (installed.length) {
+    parts.push(h("div", {}, h("h2", { class: "eyebrow" }, `Installed · ${installed.length}`), h("div", { class: "list" }, installed.map(extensionRow))));
+  }
+  if (ext.all.length) {
+    parts.push(h("div", {}, h("h2", { class: "eyebrow" }, `Available · ${available.length.toLocaleString()}`),
+      h("div", { class: "list" }, available.slice(0, ext.shown).map(extensionRow)),
+      h("div", { class: "row", style: "margin-top:16px;gap:12px" },
+        available.length > ext.shown && pill("Show more", () => { ext.shown += 40; drawExtensionList(); }, "quiet"),
+        !available.length && h("span", { class: "small muted" },
+          `${needle ? `Nothing${installed.length ? " else" : ""} called “${ext.query.trim()}”` : "Nothing else"}${ext.language ? ` in ${speak(ext.language)}` : ""}.`
+          + (!adultOK && hiddenAdult ? ` ${hiddenAdult} for adults ${hiddenAdult === 1 ? "is" : "are"} hidden.` : "")),
+        !available.length && elsewhere > 0 && pill(`Show ${elsewhere} in other languages`, () => { ext.language = ""; drawExtensionList(); }, "quiet"))));
+  }
+  parts.push(again);
+  ext.body.replaceChildren(...parts.filter(Boolean));
+}
+
+// ---- getting around
+
+// Both add-ons are pages of one server, but either can be missing, and
+// opened on its own port this one has nothing beside it.
+const siblings = { other: false };
+async function findSibling() {
+  if (!location.pathname.startsWith(words.path)) return;
+  const res = await fetch(`${words.otherMount}healthz`).catch(() => null);
+  siblings.other = Boolean(res?.ok);
+  drawNav();
+  drawSearch();
+}
+
+function drawNav() {
+  const at = manga && location.hash === "#extensions" ? "extensions" : kind;
+  const here = search?.q && at === "extensions" ? `#q=${encodeURIComponent(search.q)}` : "#";
+  const list = [
+    (manga || siblings.other) && ["manga", "Manga", manga ? here : words.otherMount],
+    (!manga || siblings.other) && ["novels", "Light novels", manga ? words.otherMount : here],
+    (manga || siblings.other) && ["extensions", "Extensions", manga ? "#extensions" : `${words.otherMount}#extensions`],
+  ].filter(Boolean);
+  $("nav").hidden = list.length < 2;
+  $("nav").replaceChildren(...list.map(([id, label, href]) =>
+    h("a", { href, "aria-current": id === at ? "page" : null }, label)));
+}
+
+function go(hash) {
+  if (location.hash.replace(/^#/, "") === hash) route();
+  else location.hash = hash;
+}
+
+function route() {
+  $("sheet").close();
+  const hash = location.hash.slice(1);
+  const extensions = manga && hash === "extensions";
+  document.title = `${extensions ? "Extensions" : words.title} · Shelf`;
+  $("page").classList.toggle("narrow", extensions);
+  if (extensions) drawExtensions();
+  else drawHome((new URLSearchParams(hash).get("q") ?? "").trim());
+  drawNav();
+  scrollTo(0, 0);
+}
+
+addEventListener("hashchange", route);
+addEventListener("keydown", (e) => {
+  if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName) && !$("sheet").open) {
+    const field = document.querySelector("main input[type=search]");
+    if (field) { e.preventDefault(); field.focus(); }
+  }
+});
+// Fetches carry on while the page is in the background, and a browser
+// slows its timers there: catch up on the way back.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) watchJobs(); });
+
+route();
+loadSources();
 loadLibrary();
-if (kind === "manga") {
-  $("extensions").hidden = false;
-  loadExtensions();
-}
+watchJobs();
+findSibling();
 </script>
 </body>
 </html>

@@ -75,6 +75,8 @@ services:
       # somebody else's server, so this stays small.
       MANGA_BATCH: "${MANGA_BATCH:-3}"
       MANGA_BATCH_TIMEOUT_SECONDS: "${MANGA_BATCH_TIMEOUT_SECONDS:-300}"
+      # How often to ask Suwayomi how a download is going.
+      MANGA_POLL_SECONDS: "${MANGA_POLL_SECONDS:-2}"
       # Delete Suwayomi's copy once the CBZ is in the catalog. Leaving
       # it on keeps one copy of your library instead of two.
       MANGA_RECLAIM: "${MANGA_RECLAIM:-true}"

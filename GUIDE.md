@@ -1,14 +1,17 @@
 # Working on shelf-manga
 
-Three files do the work, two more are the web page, and the tests cover the parts that can fail quietly.
+Four files do the work, a few more are the web page, and the tests cover the parts that can fail quietly.
 
 | File | What lives there |
 |---|---|
 | `manga/suwayomi.mjs` | Everything that knows the word GraphQL. Sources, search, details, chapters, enqueue, archive, reclaim. |
 | `manga/server.mjs` | The HTTP shim, the job model, `manga-library.txt`, and the sync loop. Knows nothing about GraphQL. |
+| `manga/search.mjs` | Which sources a search asks, how results are ranked, and a site's failure in plain words. No network. |
 | `manga/archive.mjs` | What changes inside a chapter archive: the series cover and the edition stamp. Bytes in, bytes out. |
 | `manga/page.html`, `manga/page.mjs` | The web page at `/manga/`, and the check that refuses requests other websites start. The same files as in shelf-novels: change one, copy to the other. |
+| `manga/Manrope.ttf`, `manga/Manrope-OFL.txt` | The app's typeface, served to the page, and its licence. Also in both. |
 | `manga/test.mjs` | Tests for `archive.mjs`. `npm test` in `manga/`. No Suwayomi needed. |
+| `manga/search.test.mjs`, `manga/fake-suwayomi.mjs` | Tests that run `server.mjs` against a stand-in Suwayomi: installing then searching, following to disk, stopping part way. |
 
 If you are adding a second kind of upstream — a Komga, a Kavita, a folder of files someone drops in — it is a sibling of `suwayomi.mjs` with the same six functions, and `server.mjs` should not need an edit beyond picking which one to import.
 
@@ -36,9 +39,25 @@ The ref is this server's own: `mangaId` is a row in this Suwayomi's database. Tw
 
 **Writes are `.part` then `rename`.** OPDShelf watches the folder. A CBZ it picks up mid-copy is a broken book on somebody's shelf, and rename is the only atomic step available.
 
+**Results are ranked before they are cut.** Sites return matches in their own order, and the title you typed is often not in the first five. `rank` scores all of them, then keeps the best.
+
+**Edits to `manga-library.txt` take turns.** Each one reads the file and writes it back, so several series added at once used to leave only the last one followed. Go through `appendLine` and `removeLine`.
+
+## The page
+
+It is a website in Shelf's style, not a copy of the app: the same type, colours, buttons and covers, laid out under an ordinary header at every width. To work on it without a real Suwayomi, run the stand-in and point the service at it:
+
+```bash
+PORT=4567 node manga/fake-suwayomi.mjs
+```
+
+```bash
+SUWAYOMI_URL=http://127.0.0.1:4567 DATA_DIR=/tmp/shelf-dev BOOKS_DIR=/tmp/shelf-dev/books node manga/server.mjs
+```
+
 ## Testing it
 
-`npm test` in `manga/` covers the archive rewriting and the page's cross-site check. The rest was built and checked against a live Suwayomi. The useful manual pass, from the server:
+`npm test` in `manga/` covers the archive rewriting, the page's cross-site check, and searching, adding and stopping against the stand-in. It cannot tell you how real sites behave. The useful manual pass, from the server:
 
 ```bash
 curl -s localhost:3002/healthz

@@ -1,14 +1,28 @@
 // The web page at this service's own address, and the check that keeps
 // other websites from using it.
 //
-// page.html, page.mjs and page.test.mjs are the same three files in
+// page.html, page.mjs, page.test.mjs and the font are the same files in
 // shelf-novels and shelf-manga. The two speak the same routes, so one
 // page drives both; change it in one and copy it to the other.
 
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
 
 const PAGE = await readFile(new URL("./page.html", import.meta.url), "utf8");
+// The app's typeface, served from here because the page may load
+// nothing from another website. Its licence is Manrope-OFL.txt.
+const FONT = gzipSync(await readFile(new URL("./Manrope.ttf", import.meta.url)));
+
+export function sendFont(res) {
+  res.writeHead(200, {
+    "content-type": "font/ttf",
+    "content-encoding": "gzip",
+    "content-length": FONT.length,
+    "cache-control": "public, max-age=31536000, immutable",
+  });
+  res.end(FONT);
+}
 
 export function sendPage(res, kind) {
   const nonce = randomBytes(16).toString("base64");
@@ -21,7 +35,7 @@ export function sendPage(res, kind) {
     // load from anywhere and nothing else may.
     "content-security-policy":
       `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; ` +
-      "connect-src 'self'; img-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "connect-src 'self'; font-src 'self'; img-src * data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
     "referrer-policy": "no-referrer",
   });
   res.end(html);

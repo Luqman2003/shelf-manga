@@ -64,11 +64,13 @@ export async function probe(cfg) {
 /// "plugins" — the same word shelf-novels uses, so the app's existing
 /// Discover client does not have to learn a second vocabulary.
 export async function sources(cfg) {
-  const data = await gql(cfg, `{ sources { nodes { id displayName lang } } }`, {}, 30_000);
+  const data = await gql(cfg, `{ sources { nodes { id displayName lang extension { pkgName } } } }`, {}, 30_000);
   return (data.sources?.nodes ?? []).map((s) => ({
     id: String(s.id),
     name: s.displayName ?? String(s.id),
     lang: s.lang ?? null,
+    // One extension can be many sources, one for each language.
+    extension: s.extension?.pkgName ?? null,
   }));
 }
 
@@ -102,10 +104,13 @@ const SEARCH = `
 /// Search one source. The caller runs these in parallel and keeps
 /// whatever comes back: sources are many, slow and uneven, and one
 /// that fails costs the search nothing but its own results.
-export async function searchSource(cfg, source, query, limit) {
+///
+/// Everything the source answered, in its own order: ranking and
+/// cutting are in search.mjs.
+export async function searchSource(cfg, source, query) {
   const data = await gql(cfg, SEARCH, { s: source.id, q: query }, 90_000);
   const mangas = data.fetchSourceManga?.mangas ?? [];
-  return mangas.slice(0, limit).map((m) => ({
+  return mangas.map((m) => ({
     // `source:mangaId` — the line that goes into library.txt, and the
     // same shape of handle as shelf-novels' `plugin:path`.
     ref: `${source.id}:${m.id}`,
@@ -132,6 +137,7 @@ export async function details(cfg, mangaId) {
       manga(id: $id) {
         id title author artist status description genre thumbnailUrl
         source { displayName lang }
+        chapters { totalCount }
       }
     }`,
     { id: Number(mangaId) }
@@ -149,6 +155,9 @@ export async function details(cfg, mangaId) {
     cover: manga.thumbnailUrl ? new URL(manga.thumbnailUrl, cfg.baseUrl).toString() : null,
     sourceName: manga.source?.displayName ?? null,
     sourceLanguage: manga.source?.lang ?? null,
+    chapterCount: manga.chapters?.totalCount ?? null,
+    // The one a phone or a browser can load, unlike `cover`.
+    publicCover: manga.thumbnailUrl ? coverURL(cfg, manga.id) : null,
   };
 }
 
@@ -226,6 +235,19 @@ export async function enqueue(cfg, chapterIds) {
   await gql(cfg, `mutation { startDownloader(input: {}) { clientMutationId } }`).catch(() => {});
 }
 
+/// Take chapters back out of the queue, for a series somebody stopped
+/// following while it was still arriving.
+export async function dequeue(cfg, chapterIds) {
+  if (!chapterIds.length) return;
+  await gql(
+    cfg,
+    `mutation Q($ids: [Int!]!) {
+      dequeueChapterDownloads(input: { ids: $ids }) { clientMutationId }
+    }`,
+    { ids: chapterIds.map(Number) }
+  );
+}
+
 /// Which of these chapters Suwayomi now holds.
 export async function downloadedSet(cfg, mangaId) {
   const list = await chapters(cfg, mangaId);
@@ -300,15 +322,32 @@ export async function forget(cfg, chapterIds) {
 // search with nothing, correctly and uselessly — which makes this the
 // first thing a new install needs, not an advanced feature.
 
+/// How this Suwayomi says an extension is for adults. The field was
+/// renamed, and GraphQL refuses a whole query over one unknown name, so
+/// the first answer is remembered and the last resort is not knowing.
+const ADULT_FIELDS = ["contentWarning", "isNsfw", ""];
+let adultField = 0;
+
 export async function extensions(cfg) {
-  const data = await gql(
-    cfg,
-    `{ extensions { nodes {
-        pkgName name lang versionName isInstalled hasUpdate isObsolete iconUrl
-    } } }`,
-    {},
-    60_000
-  );
+  let data;
+  for (;;) {
+    try {
+      data = await gql(
+        cfg,
+        `{ extensions { nodes {
+            pkgName name lang versionName isInstalled hasUpdate isObsolete iconUrl
+            ${ADULT_FIELDS[adultField]}
+        } } }`,
+        {},
+        60_000
+      );
+      break;
+    } catch (e) {
+      const unknownField = e instanceof SuwayomiError && /undefined|validation|unknown/i.test(e.message);
+      if (!unknownField || adultField === ADULT_FIELDS.length - 1) throw e;
+      adultField += 1;
+    }
+  }
   return (data.extensions?.nodes ?? []).map((node) => ({
     pkgName: node.pkgName,
     name: node.name,
@@ -317,6 +356,7 @@ export async function extensions(cfg) {
     isInstalled: Boolean(node.isInstalled),
     hasUpdate: Boolean(node.hasUpdate),
     isObsolete: Boolean(node.isObsolete),
+    ...(adultField < 2 && { isNsfw: node.contentWarning === "NSFW" || node.isNsfw === true }),
     // Through this service, for the same reason covers are: the icon
     // lives at an address only this container can resolve.
     icon: node.iconUrl ? assetURL(cfg, node.iconUrl) : null,

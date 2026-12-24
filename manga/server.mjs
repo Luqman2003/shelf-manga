@@ -15,7 +15,10 @@
 //   GET  /search/:jobId                                  -> partial results
 //   POST /follow   {ref}                                 -> {jobId}
 //   GET  /jobs/:jobId
+//   GET  /jobs                          follows and syncs, newest first
+//   GET  /details?ref=
 //   GET  /library
+//   POST /unfollow {ref}                keeps the chapters
 //   GET  /sync
 //   GET  /extensions
 //   POST /extensions                    re-read the repositories
@@ -61,10 +64,11 @@ import { join, dirname, basename } from "node:path";
 import {
   probe, sources, searchSource, details, refresh,
   chapters, enqueue, archive, forget, SuwayomiError,
-  extensions, setExtension, refreshExtensions, thumbnail, asset,
+  extensions, setExtension, refreshExtensions, thumbnail, asset, dequeue,
 } from "./suwayomi.mjs";
 import { rebuild } from "./archive.mjs";
-import { isForeign, sendPage } from "./page.mjs";
+import { isForeign, sendFont, sendPage } from "./page.mjs";
+import { pickSources, rank, reason, searchable } from "./search.mjs";
 
 const PORT = Number(process.env.MANGA_PORT || 3002);
 const HOST = process.env.MANGA_HOST || "0.0.0.0";
@@ -105,6 +109,7 @@ const BATCH = Number(process.env.MANGA_BATCH || 3);
 // How long to wait for Suwayomi to pull one batch before giving up on
 // it and moving on. A slow source should cost a sync some chapters,
 // never the whole run.
+const POLL_MS = Number(process.env.MANGA_POLL_SECONDS || 2) * 1000;
 const BATCH_TIMEOUT_MS = Number(process.env.MANGA_BATCH_TIMEOUT_SECONDS || 300) * 1000;
 
 // Delete Suwayomi's copy once the archive is safely in the catalog.
@@ -256,7 +261,20 @@ async function readTitles(file) {
   return titles;
 }
 
-async function appendLine(file, line, comment) {
+/// Edits to these files take turns. Each one reads the file and writes it
+/// back, so two at once would leave only the second one's line: five
+/// series added together would be one series followed.
+let editing = Promise.resolve();
+function inTurn(edit) {
+  const mine = editing.then(edit);
+  editing = mine.catch(() => {});
+  return mine;
+}
+
+const appendLine = (...args) => inTurn(() => appendLineNow(...args));
+const removeLine = (...args) => inTurn(() => removeLineNow(...args));
+
+async function appendLineNow(file, line, comment) {
   const existing = await readLines(file);
   if (existing.includes(line)) return false;
   const current = await readFile(file, "utf8").catch(() => "");
@@ -270,6 +288,16 @@ async function appendLine(file, line, comment) {
   return true;
 }
 
+/// Take a series out of the file, and nothing else out of it.
+async function removeLineNow(file, ref) {
+  const raw = await readFile(file, "utf8").catch(() => "");
+  const lines = raw.split("\n");
+  const kept = lines.filter((l) => l.replace(/#.*$/, "").trim() !== ref);
+  if (kept.length === lines.length) return false;
+  await writeFile(file, kept.join("\n"));
+  return true;
+}
+
 function parseRef(raw) {
   const text = String(raw || "").trim();
   const match = text.match(/^([^:\s]+):(\d+)$/);
@@ -280,6 +308,12 @@ function parseRef(raw) {
 // -------------------------------------------------------------- jobs
 
 const jobs = new Map();
+
+/// The follow already running for this ref, if there is one. Adding
+/// twice joins it: two at once would write the same files.
+function runningFollow(ref) {
+  return [...jobs.values()].find((j) => j.type === "follow" && j.ref === ref && j.state === "running");
+}
 
 function newJob(type, extra = {}) {
   const id = randomUUID();
@@ -303,7 +337,7 @@ function finish(job, promise) {
     .then(() => { job.state = "done"; job.finishedAt = Date.now(); })
     .catch((e) => {
       job.state = "error";
-      job.error = String(e?.message || e);
+      job.error = explain(e);
       job.finishedAt = Date.now();
     });
   return job;
@@ -323,6 +357,9 @@ function publicJob(job) {
       ...base,
       query: job.query, scope: job.scope,
       searched: job.searched, total: job.total, failed: job.failed,
+      // How many a search of everything would ask, and how each one
+      // this search asked is getting on.
+      available: job.available, sources: job.sources,
       results: job.results,
     };
   }
@@ -331,6 +368,10 @@ function publicJob(job) {
     ref: job.ref ?? null,
     title: job.title ?? null,
     alreadyInLibrary: !!job.alreadyInLibrary,
+    // Chapters fetched so far, of how many. Null until that is known.
+    done: job.done ?? null,
+    total: job.total ?? null,
+    startedAt: job.startedAt,
     files: job.files ?? [],
     // `partial` means the series is readable but incomplete: some
     // chapters are on the shelf and the rest will come next sync.
@@ -345,46 +386,57 @@ function publicJob(job) {
 async function resolveSources({ plugins, all, lang }) {
   const everything = await sources(SUWAYOMI);
   const byId = new Map(everything.map((s) => [s.id, s]));
+  const available = searchable(everything).length;
 
   if (Array.isArray(plugins) && plugins.length) {
-    return { list: plugins.map((id) => byId.get(String(id))).filter(Boolean), scope: "chosen" };
+    return { list: plugins.map((id) => byId.get(String(id))).filter(Boolean), scope: "chosen", available };
   }
-  if (all) return { list: everything, scope: "all" };
+  if (all) return { list: searchable(everything), scope: "all", available };
 
   const shortlist = await readLines(SOURCES_FILE);
   const picked = shortlist.map((id) => byId.get(id)).filter(Boolean);
-  if (picked.length) return { list: picked, scope: "shortlist" };
+  if (picked.length) return { list: picked, scope: "shortlist", available };
 
-  // No shortlist yet: every source in the asked-for language, which on
-  // a fresh install is the only sensible default and is still far
-  // fewer than all of them.
-  const wanted = (lang || "").toLowerCase();
-  const inLang = wanted
-    ? everything.filter((s) => (s.lang || "").toLowerCase() === wanted || (s.lang || "") === "all")
-    : everything;
-  return { list: inLang, scope: wanted ? `lang:${lang}` : "all" };
+  // No shortlist: every extension somebody installed. See `pickSources`
+  // for what the language does and does not decide.
+  const list = pickSources(everything, lang);
+  return { list, scope: list.length === available ? "all" : `lang:${lang}`, available };
+}
+
+/// A source that fails this fast did not time out. The first request
+/// to a site often fails while the extension is still getting its
+/// cookies, which is every search of one just installed, so it is
+/// asked once more.
+const RETRY_WITHIN_MS = 15_000;
+
+async function askSource(source, q) {
+  const started = Date.now();
+  try {
+    return await searchSource(SUWAYOMI, source, q);
+  } catch (e) {
+    if (Date.now() - started > RETRY_WITHIN_MS) throw e;
+    await wait(1000);
+    return searchSource(SUWAYOMI, source, q);
+  }
 }
 
 async function runSearch(job, { q, list, limit }) {
   let next = 0;
   const worker = async () => {
     while (next < list.length) {
-      const source = list[next++];
+      const index = next++;
+      const state = job.sources[index];
+      state.state = "running";
       try {
-        const found = await searchSource(SUWAYOMI, source, q, limit);
-        if (found.length) {
-          // Scored here rather than in the engine: a title that starts
-          // with what you typed is almost always the one you meant.
-          const needle = q.toLowerCase();
-          for (const r of found) {
-            const name = r.name.toLowerCase();
-            r.score = name === needle ? 3 : name.startsWith(needle) ? 2 : name.includes(needle) ? 1 : 0;
-          }
-          job.results.push(...found);
-          job.results.sort((a, b) => b.score - a.score);
-          if (job.results.length > 300) job.results.length = 300;
-        }
-      } catch {
+        const found = rank(q, await askSource(list[index], q), limit);
+        state.state = "done";
+        state.count = found.length;
+        job.results.push(...found);
+        job.results.sort((a, b) => b.score - a.score);
+        if (job.results.length > 300) job.results.length = 300;
+      } catch (e) {
+        state.state = "failed";
+        state.error = reason(e);
         job.failed += 1;
       }
       job.searched += 1;
@@ -422,11 +474,33 @@ async function claimedBy(folder) {
   }
 }
 
+/// Where a series goes: under its source, in a folder of its title.
+function placeFor(info) {
+  return {
+    title: safeName(info.title),
+    home: join(SHELF_DIR, safeName(info.sourceName || "Unknown source")),
+  };
+}
+
+const folderNames = (title, mangaId) => [title, `${title} [${mangaId}]`];
+
+/// How many chapters of this series are on the disk. Only looks.
+async function chaptersOnDisk(info, parsed) {
+  const { title, home } = placeFor(info);
+  for (const name of folderNames(title, parsed.mangaId)) {
+    const folder = join(home, name);
+    if ((await claimedBy(folder)) !== parsed.ref) continue;
+    const files = await readdir(folder).catch(() => []);
+    return files.filter((f) => f.endsWith(".cbz")).length;
+  }
+  return 0;
+}
+
 /// Where this ref's chapters belong, claiming the folder if it is
 /// free. Returns the path; the caller creates it.
 async function claimFolder(home, title, parsed, job, label) {
   const ref = parsed.ref;
-  const candidates = [title, `${title} [${parsed.mangaId}]`];
+  const candidates = folderNames(title, parsed.mangaId);
 
   for (const name of candidates) {
     const folder = join(home, name);
@@ -462,14 +536,36 @@ async function claimFolder(home, title, parsed, job, label) {
 /// Re-runnable and cheap when there is nothing new: a chapter already
 /// on the disk is never asked for again, so the common case is one
 /// GraphQL round trip and no bytes at all.
+///
+/// One at a time for each series: a follow and the daily sync can meet
+/// on the same one, and both would write the same files.
 async function syncSeries(ref, job) {
+  if (fetching.has(ref)) {
+    note(job, `${ref} is already being fetched`);
+    return { written: [], partial: true };
+  }
+  fetching.add(ref);
+  try {
+    return await fetchSeries(ref, job);
+  } finally {
+    fetching.delete(ref);
+    stopped.delete(ref);
+  }
+}
+
+const fetching = new Set();
+
+/// Series somebody stopped following while they were still arriving.
+const stopped = new Set();
+
+async function fetchSeries(ref, job) {
   const parsed = parseRef(ref);
   if (!parsed) { note(job, `skipping unreadable line: ${ref}`); return { written: [] }; }
 
   await refresh(SUWAYOMI, parsed.mangaId).catch(() => {});
   const info = await details(SUWAYOMI, parsed.mangaId);
-  const title = safeName(info.title);
-  if (job && !job.title) job.title = info.title;
+  const { title, home } = placeFor(info);
+  if (job) { job.title = info.title; job.done = null; job.total = null; }
 
   // One folder per source, because a series title is not an identity.
   //
@@ -484,8 +580,7 @@ async function syncSeries(ref, job) {
   // none, but every entry carries the file's path, so the app reads
   // the source back out of the folder and keeps two copies of a title
   // apart on the shelf.
-  const source = safeName(info.sourceName || "Unknown source");
-  const home = join(SHELF_DIR, source);
+  const source = basename(home);
 
   // Series pulled before the layout had the source folder. Moved
   // rather than re-fetched: the bytes are already right and only the
@@ -564,9 +659,10 @@ async function syncSeries(ref, job) {
     return { written: [], title: info.title };
   }
   note(job, `${info.title}: ${missing.length} to fetch`);
+  if (job) { job.done = 0; job.total = missing.length; }
 
   const written = [];
-  for (let i = 0; i < missing.length; i += BATCH) {
+  for (let i = 0; i < missing.length && !stopped.has(ref); i += BATCH) {
     const batch = missing.slice(i, i + BATCH);
     const needed = batch.filter((c) => !c.isDownloaded).map((c) => c.id);
 
@@ -582,12 +678,18 @@ async function syncSeries(ref, job) {
     // be a dependency bought for nothing.
     const deadline = Date.now() + BATCH_TIMEOUT_MS;
     let ready = new Set(batch.filter((c) => c.isDownloaded).map((c) => c.id));
-    while (ready.size < batch.length && Date.now() < deadline) {
-      await wait(5000);
+    while (ready.size < batch.length && Date.now() < deadline && !stopped.has(ref)) {
+      await wait(POLL_MS);
       const fresh = await chapters(SUWAYOMI, parsed.mangaId).catch(() => null);
       if (!fresh) continue;
       const have = new Set(fresh.filter((c) => c.isDownloaded).map((c) => c.id));
       ready = new Set(batch.filter((c) => have.has(c.id)).map((c) => c.id));
+    }
+
+    if (stopped.has(ref)) {
+      await dequeue(SUWAYOMI, needed).catch(() => {});
+      note(job, `${info.title}: stopped`);
+      break;
     }
 
     const took = [];
@@ -615,6 +717,7 @@ async function syncSeries(ref, job) {
         await writeFile(temp, bytes);
         await rename(temp, target);
         written.push(target);
+        if (job) job.done = written.length;
         took.push(c.id);
         note(job, `wrote ${title} #${padNumber(c.number)} (${(bytes.length / 1048576).toFixed(1)} MB)`);
       } catch (e) {
@@ -627,7 +730,8 @@ async function syncSeries(ref, job) {
     }
   }
 
-  return { written, title: info.title, partial: written.length < missing.length };
+  const halted = stopped.has(ref);
+  return { written, title: info.title, stopped: halted, partial: !halted && written.length < missing.length };
 }
 
 let syncing = false;
@@ -640,8 +744,10 @@ async function syncAll(job) {
     note(job, `${refs.length} series in the library`);
     for (const ref of refs) {
       try {
-        await syncSeries(ref, job);
+        const { written } = await syncSeries(ref, job);
+        job.files.push(...written);
       } catch (e) {
+        job.partial = true;
         note(job, `${ref} failed: ${e.message}`);
       }
     }
@@ -666,6 +772,9 @@ async function runFollow(job, parsed) {
     throw new SuwayomiError(`could not read that series: ${e.message}`);
   }
 
+  // Changed their mind while the site was still answering.
+  if (stopped.delete(parsed.ref)) return;
+
   if (!job.alreadyInLibrary) {
     await appendLine(LIBRARY_FILE, parsed.ref, info.title);
     note(job, `added ${info.title} to the library`);
@@ -680,9 +789,59 @@ async function runFollow(job, parsed) {
   const result = await syncSeries(parsed.ref, job);
   job.files = result.written;
   job.partial = Boolean(result.partial);
-  if (job.partial) {
+  if (result.stopped) {
+    job.warning = "Stopped. The chapters already fetched stay on your server.";
+  } else if (job.partial) {
     job.warning = "Some chapters are still coming; they will arrive on the next sync.";
   }
+}
+
+/// What somebody follows, as a page can show it. Everything here is
+/// already on this server, so no site is asked.
+async function libraryItems() {
+  const refs = await readLines(LIBRARY_FILE);
+  const titles = await readTitles(LIBRARY_FILE);
+  return Promise.all(refs.map(async (ref) => {
+    const item = { ref, title: titles[ref] ?? ref, source: null, cover: null, chapters: null, total: null };
+    const parsed = parseRef(ref);
+    if (!parsed) return item;
+    try {
+      const info = await details(SUWAYOMI, parsed.mangaId);
+      return {
+        ref, title: info.title, source: info.sourceName, cover: info.publicCover,
+        chapters: await chaptersOnDisk(info, parsed), total: info.chapterCount,
+      };
+    } catch {
+      // Suwayomi is away or has forgotten it. The line is still followed.
+      return item;
+    }
+  }));
+}
+
+/// One series, read from its site, for deciding before adding it.
+async function describe(parsed) {
+  await refresh(SUWAYOMI, parsed.mangaId).catch(() => {});
+  const info = await details(SUWAYOMI, parsed.mangaId);
+  return {
+    ref: parsed.ref,
+    title: info.title,
+    source: info.sourceName,
+    author: info.author,
+    status: info.status && info.status !== "UNKNOWN" ? info.status.toLowerCase().replaceAll("_", " ") : null,
+    summary: info.summary,
+    genres: info.genres,
+    cover: info.publicCover,
+    chapters: info.chapterCount,
+  };
+}
+
+/// Suwayomi being away is the one failure everything here shares, and
+/// "fetch failed" tells nobody that.
+function explain(e) {
+  if (e instanceof TypeError && e.message === "fetch failed") {
+    return "Suwayomi, which reads the manga sites for this server, isn’t answering. Check that it is running.";
+  }
+  return String(e?.message || e);
 }
 
 // ------------------------------------------------------------ routes
@@ -708,6 +867,7 @@ const server = createServer(async (req, res) => {
   }
 
   if (req.method === "GET" && pathname === "/") return sendPage(res, "manga");
+  if (req.method === "GET" && pathname === "/Manrope.ttf") return sendFont(res);
   if (isForeign(req, SUWAYOMI.publicBase)) return send(res, 403, { error: "not from another website" });
 
   try {
@@ -763,11 +923,41 @@ const server = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && pathname === "/library") {
-      return send(res, 200, { entries: await readLines(LIBRARY_FILE), titles: await readTitles(LIBRARY_FILE) });
+      return send(res, 200, {
+        entries: await readLines(LIBRARY_FILE),
+        titles: await readTitles(LIBRARY_FILE),
+        items: await libraryItems(),
+      });
+    }
+
+    if (req.method === "GET" && pathname === "/details") {
+      const parsed = parseRef(url.searchParams.get("ref"));
+      if (!parsed) return send(res, 400, { error: "ref must be 'sourceId:mangaId'" });
+      return send(res, 200, await describe(parsed));
+    }
+
+    if (req.method === "GET" && pathname === "/jobs") {
+      const list = [...jobs.values()].filter((j) => j.type === "follow" || j.type === "sync");
+      // Asked for every second or two while something runs, so without
+      // the parts that can be hundreds of lines.
+      const jobsNow = list.reverse().map((j) => ({
+        ...publicJob(j), log: undefined, files: undefined, fetched: j.files?.length ?? 0,
+      }));
+      return send(res, 200, { jobs: jobsNow });
+    }
+
+    if (req.method === "POST" && pathname === "/unfollow") {
+      const parsed = parseRef(JSON.parse((await readBody(req)) || "{}").ref);
+      if (!parsed) return send(res, 400, { error: "ref must be 'sourceId:mangaId'" });
+      const removed = await removeLine(LIBRARY_FILE, parsed.ref);
+      if (fetching.has(parsed.ref) || runningFollow(parsed.ref)) stopped.add(parsed.ref);
+      return send(res, 200, { ref: parsed.ref, removed });
     }
 
     if ((req.method === "GET" || req.method === "POST") && pathname === "/sync") {
-      const job = newJob("sync");
+      const running = [...jobs.values()].find((j) => j.type === "sync" && j.state === "running");
+      if (running) return send(res, 202, publicJob(running));
+      const job = newJob("sync", { files: [] });
       finish(job, syncAll(job));
       return send(res, 202, publicJob(job));
     }
@@ -777,15 +967,18 @@ const server = createServer(async (req, res) => {
       const q = String(body.q || "").trim();
       if (!q) return send(res, 400, { error: "q is required" });
       const limit = Math.min(Math.max(Number(body.limit) || 5, 1), 20);
-      const { list, scope } = await resolveSources({
+      const { list, scope, available } = await resolveSources({
         plugins: body.plugins,
         all: !!body.all,
         lang: body.lang ? String(body.lang) : "en",
       });
-      if (!list.length) return send(res, 503, { error: "no sources available" });
+      if (!list.length) {
+        return send(res, 503, { error: "There is nothing to search yet. Install an extension first." });
+      }
 
       const job = newJob("search", {
-        query: q, scope, results: [], total: list.length, searched: 0, failed: 0,
+        query: q, scope, available, results: [], total: list.length, searched: 0, failed: 0,
+        sources: list.map((s) => ({ id: s.id, name: s.name, state: "waiting", count: 0, error: null })),
       });
       finish(job, runSearch(job, { q, list, limit }));
       return send(res, 202, publicJob(job));
@@ -797,7 +990,14 @@ const server = createServer(async (req, res) => {
       if (!parsed) {
         return send(res, 400, { error: "ref must be 'sourceId:mangaId'" });
       }
-      const job = newJob("follow", { ref: parsed.ref, files: [], partial: false, warning: null });
+      const running = runningFollow(parsed.ref);
+      if (running) {
+        // Stopped and added again before the first one had wound down.
+        if (stopped.delete(parsed.ref)) await appendLine(LIBRARY_FILE, parsed.ref, running.title);
+        return send(res, 202, publicJob(running));
+      }
+      const title = String(body.title ?? "").slice(0, 200) || null;
+      const job = newJob("follow", { ref: parsed.ref, title, files: [], partial: false, warning: null });
       finish(job, runFollow(job, parsed));
       return send(res, 202, publicJob(job));
     }
@@ -837,7 +1037,7 @@ const server = createServer(async (req, res) => {
 
     return send(res, 404, { error: "not found" });
   } catch (e) {
-    return send(res, 500, { error: String(e?.message || e) });
+    return send(res, 500, { error: explain(e) });
   }
 });
 
@@ -847,7 +1047,7 @@ await mkdir(SHELF_DIR, { recursive: true });
 
 if (SYNC_INTERVAL_HOURS > 0) {
   setInterval(() => {
-    const job = newJob("sync");
+    const job = newJob("sync", { files: [] });
     finish(job, syncAll(job));
   }, SYNC_INTERVAL_HOURS * 3600 * 1000).unref();
 }
